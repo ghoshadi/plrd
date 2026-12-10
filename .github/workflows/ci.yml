@@ -10,7 +10,7 @@ on:
 
 jobs:
   ci:
-    runs-on: macOS-latest
+    runs-on: ubuntu-latest
     env:
       USE_BSPM: true
       _R_CHECK_FORCE_SUGGESTS_: false
