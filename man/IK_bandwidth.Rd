@@ -25,7 +25,6 @@ A list containing the sample weights along with optimal bandwidth.
 }
 \description{
 This convenience function computes weights using the Imbens-Kalyanaraman bandwidth procedure.
-The code does exactly what the MATLAB code available on the author's website does.
 }
 \examples{
 set.seed(42)

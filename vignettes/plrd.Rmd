@@ -2,7 +2,7 @@
 title: "Introduction to plrd"
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{rdsurvival}
+  %\VignetteIndexEntry{Introduction to plrd}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
@@ -12,7 +12,6 @@ knitr::opts_chunk$set(
   collapse = TRUE,
   comment = "#>"
 )
-set.seed(123)
 ```
 
 ```{r setup}

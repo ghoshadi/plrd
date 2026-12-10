@@ -1,0 +1,18 @@
+{
+  "batch_size": 1024,
+  "c": -0.311611178047235,
+  "c_prob": 0.377668019050979,
+  "critic_lr": 5e-05,
+  "critic_steps": 10,
+  "dataset": "Akhtari_4th_grade",
+  "device": "cpu",
+  "elapsed_seconds": 2934.797759771347,
+  "epochs": 3001,
+  "generator_lr": 2e-05,
+  "left_rows": 8564,
+  "right_rows": 14111,
+  "rows": 22675,
+  "seed": 0,
+  "source": "Akhtari, Moreira, and Trucco (2022), fourth-grade standardized test scores",
+  "threads": 16
+}

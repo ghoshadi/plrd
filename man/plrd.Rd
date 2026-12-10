@@ -37,13 +37,15 @@ plrd(
 
 \item{Lipschitz.constant}{A Lipschitz bound for the second derivative of mu_w(x) = E(Y(w) | X = x).}
 
-\item{sigma.sq}{An estimate of the homoskedastic variance of Y conditional on X}
+\item{sigma.sq}{An estimate of the homoskedastic variance of Y conditional on X.}
 
 \item{alpha}{Coverage probability of confidence intervals.}
 
-\item{diff.curvatures}{Set true if user believes the curvatures are different before and after the threshold c.}
+\item{diff.curvatures}{Set true if user believes the curvatures are different before and after the threshold c.
+If NULL, we run a pre-test as described in the paper.}
 
-\item{signif.curvature}{Significance level for testing whether curvature is different before and after the threshold.}
+\item{signif.curvature}{Significance level for testing whether curvature is different before and after the threshold,
+used when diff.curvatures = NULL.}
 
 \item{bin.width}{Bin width for discrete approximation.}
 
@@ -53,11 +55,11 @@ plrd(
 in order to reduce the number of optimization parameters, and potentially
 improving computational performance.}
 
-\item{spline.df}{Number of degrees of freedom (per running variable) used for spline computation.}
+\item{spline.df}{Number of degrees of freedom (per running variable) used for spline computation. Default (NULL) is 40.}
 
 \item{seed}{Random seed for reproducibility.}
 
-\item{use.homoskedastic.variance}{Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroscedastic standard errors).}
+\item{use.homoskedastic.variance}{Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroskedastic standard errors).}
 
 \item{verbose}{Whether the optimizer should print progress information.}
 }
@@ -66,7 +68,7 @@ A trained plrd object containing the PLRD estimator, half width of confidence in
 }
 \description{
 Optimized estimation and bias-aware inference for treatment effects identified by regression discontinuities
-under partially linear model as proposed by Ghosh, Imbens and Wager (2025).
+under a partially linear model as proposed by Ghosh, Imbens and Wager (2025).
 }
 \examples{
 \donttest{

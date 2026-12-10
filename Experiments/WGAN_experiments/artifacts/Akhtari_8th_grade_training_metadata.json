@@ -1,0 +1,31 @@
+{
+  "batch_size": 128,
+  "c": -0.2933617398888576,
+  "c_prob": 0.3846228333494723,
+  "critic_gp_factor": 5.0,
+  "critic_hidden": [
+    128,
+    128,
+    128
+  ],
+  "critic_lr": 5e-05,
+  "critic_steps": 10,
+  "dataset": "Akhtari_8th_grade",
+  "device": "cpu",
+  "elapsed_seconds": 1043.7317113876343,
+  "epochs": 3001,
+  "generator_dropout": 0.0,
+  "generator_hidden": [
+    128,
+    128,
+    128
+  ],
+  "generator_lr": 2e-05,
+  "generator_noise": 4,
+  "left_rows": 3972,
+  "right_rows": 6354,
+  "rows": 10326,
+  "seed": 0,
+  "source": "Akhtari, Moreira, and Trucco (2022), eighth-grade standardized test scores",
+  "threads": 32
+}

@@ -1,7 +1,7 @@
 #' plrd: Partially Linear Regression Discontinuity Inference
 #'
 #' Optimized estimation and bias-aware inference for treatment effects identified by regression discontinuities
-#' under partially linear model as proposed by Ghosh, Imbens and Wager (2025).
+#' under a partially linear model as proposed by Ghosh, Imbens and Wager (2025).
 #'
 #' @param Y The outcomes.
 #' @param X The running variable.
@@ -9,18 +9,20 @@
 #' @param max.window A reasonable window for estimating the Lipschitz bound on curvature accurately. Default is the whole range.
 #' @param W The treatment indicator. Currently plrd only supports sharp RDD, hence W is set as NULL by default.
 #' @param Lipschitz.constant A Lipschitz bound for the second derivative of mu_w(x) = E(Y(w) | X = x).
-#' @param sigma.sq An estimate of the homoskedastic variance of Y conditional on X
+#' @param sigma.sq An estimate of the homoskedastic variance of Y conditional on X.
 #' @param alpha Coverage probability of confidence intervals.
 #' @param diff.curvatures Set true if user believes the curvatures are different before and after the threshold c.
-#' @param signif.curvature Significance level for testing whether curvature is different before and after the threshold.
+#' If NULL, we run a pre-test as described in the paper.
+#' @param signif.curvature Significance level for testing whether curvature is different before and after the threshold,
+#' used when diff.curvatures = NULL.
 #' @param bin.width Bin width for discrete approximation.
 #' @param num.bucket Number of bins for discrete approximation. Can only be used if bin.width = NULL.
 #' @param use.spline Whether non-parametric components should be modeled as cubic splines
 #'                   in order to reduce the number of optimization parameters, and potentially
 #'                   improving computational performance.
-#' @param spline.df Number of degrees of freedom (per running variable) used for spline computation.
+#' @param spline.df Number of degrees of freedom (per running variable) used for spline computation. Default (NULL) is 40.
 #' @param seed Random seed for reproducibility.
-#' @param use.homoskedastic.variance Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroscedastic standard errors).
+#' @param use.homoskedastic.variance Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroskedastic standard errors).
 #' @param verbose Whether the optimizer should print progress information.
 #' @return A trained plrd object containing the PLRD estimator, half width of confidence interval and other auxiliary objects such as MSE-optimal weights, worst-case bias, Lipschitz constant, etc.
 #'
@@ -60,13 +62,13 @@ plrd <- function (Y, X, threshold, W = NULL,
   # Input checks:
   X = as.vector(X); Y = as.vector(Y)
   if(length(X)!=length(Y)){
-    stop("Error: Running variable (X) and response (Y) cannot have different lengths!")
+    stop("Running variable (X) and response (Y) cannot have different lengths!")
   }
   if((threshold < range(X)[1])||(threshold > range(X)[2])){
-    stop("Error: Threshold must be within the range of the running variable.")
+    stop("Threshold must be within the range of the running variable.")
   }
   if(anyNA(Y) || anyNA(X)){
-    stop("Error: Please remove any NA values present in X or Y.")
+    stop("Please remove any NA values present in X or Y.")
   }
 
   if(sum(X == threshold) > 0){
@@ -92,16 +94,15 @@ plrd <- function (Y, X, threshold, W = NULL,
   # Determining whether different curvatures should be used before and after the threshold
   Xc = X - threshold
   df = data.frame(Y = Y, Xc = Xc, W = W)
+  separate.cubics = isTRUE(diff.curvatures)
   if(is.null(diff.curvatures)){
-      fit1 = stats::lm(Y ~ W * I(Xc) + I(Xc^2) + I(Xc^3),
-                   data = df, subset = abs(Xc) <= max.window) # W interacts with only 1 and X - c
-      fit2 = stats::lm(Y ~ W * (I(Xc) + I(Xc^2) + I(Xc^3)),
-                   data = df, subset = abs(Xc) <= max.window) # W interacts with 1, X-c, (X-c)^2, (X-c)^3
-      diff.curvatures = (as.numeric(stats::anova(fit1, fit2)[["Pr(>F)"]][2]) <= signif.curvature)
+      pretest = pretest_for_diff_curv(Y, Xc, signif.curvature, num.bucket)
+      diff.curvatures = pretest$diff.curvatures; separate.cubics = pretest$separate.cubics
   }
 
   scale.Y = diff(range(df$Y)); Y.scaled = df$Y/scale.Y
   X.scaled = threshold + (df$Xc)/max.window
+  if(!is.null(bin.width)) bin.width = bin.width/max.window
   if(is.null(dim(X.scaled))) X.scaled = matrix(X.scaled, ncol = 1)
   n = length(Y)
 
@@ -109,15 +110,15 @@ plrd <- function (Y, X, threshold, W = NULL,
   withr::with_seed(seed = seed,
                    if(is.null(Lipschitz.constant)){
                      # The following loop guards against unfortunate sample splits where B.fold1 and B.fold2 are vastly different
-                     B.ratio = Inf; trial = 0; max.trial = 300  # Setting arbitrary B.fold1 and B.fold2 to initialize the following loop
+                     B.ratio = Inf; trial = 0; max.trial = 300
                      while((B.ratio > 1.05)&(trial < max.trial)){
                        folds.new <- sample(rep(1:2, length.out = n))
                        fold2.idx <- which(folds.new == 1)
                        fold1.idx <- which(folds.new != 1)
                        # Estimating Lipschitz.constant (the Lipschitz constant for second derivative)
                        # B.fold1 and B.fold2 are to be used for fold1.idx and fold2.idx, respectively
-                       B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, diff.curvatures)
-                       B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, diff.curvatures)
+                       B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, separate.cubics)
+                       B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, separate.cubics)
                        if(B.ratio > max(B.fold1 / B.fold2, B.fold2 / B.fold1)){
                          folds = folds.new
                          B.ratio = max(B.fold1 / B.fold2, B.fold2 / B.fold1)
@@ -126,10 +127,10 @@ plrd <- function (Y, X, threshold, W = NULL,
                      }
                      fold2.idx <- which(folds == 1)
                      fold1.idx <- which(folds != 1)
-                     B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, diff.curvatures)
-                     B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, diff.curvatures)
+                     B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, separate.cubics)
+                     B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, separate.cubics)
                      if(trial==max.trial){
-                       message("The estimated Lipschitz constants for curvatures differ vastly across the sample splits, even after trying a bunch of different sample splits. We are proceeding with a more conservative estimate: taking the maximum across sample splits.")
+                       message("The estimated Lipschitz constants for curvatures differ vastly across the sample splits, even after trying 300 different sample splits. We are proceeding with a more conservative estimate: taking the maximum across sample splits.")
                        B.conservative = max(B.fold1, B.fold2)
                        B.fold1 = B.fold2 = B.conservative
                      }
@@ -145,10 +146,10 @@ plrd <- function (Y, X, threshold, W = NULL,
                           round(B.fold2*scale.Y/(max.window^3),3)) # Adjusted for scaling
 
   # Estimation of sigma.sq to be used for fold1.idx
-  sigma.sq.fold1 = summary(stats::lm(Y.scaled[fold2.idx] ~ X.scaled[fold2.idx] * W[fold2.idx]))$sigma^2
+  sigma.sq.fold1 = if(is.null(sigma.sq)) summary(stats::lm(Y.scaled[fold2.idx] ~ X.scaled[fold2.idx] * W[fold2.idx]))$sigma^2 else sigma.sq/scale.Y^2
 
   # Estimation of sigma.sq to be used for fold2.idx
-  sigma.sq.fold2 = summary(stats::lm(Y.scaled[fold1.idx] ~ X.scaled[fold1.idx] * W[fold1.idx]))$sigma^2
+  sigma.sq.fold2 = if(is.null(sigma.sq)) summary(stats::lm(Y.scaled[fold1.idx] ~ X.scaled[fold1.idx] * W[fold1.idx]))$sigma^2 else sigma.sq/scale.Y^2
 
   if(max(sigma.sq.fold1/sigma.sq.fold2, sigma.sq.fold2/sigma.sq.fold1) > 1.05){
     sigma.sq = max(sigma.sq.fold1, sigma.sq.fold2)
@@ -203,7 +204,7 @@ plrd <- function (Y, X, threshold, W = NULL,
     Y.fit = stats::lm(Y ~ X * W, data = regr.df, weights = regr.df$gamma.sq)
     self.influence = stats::lm.influence(Y.fit)$hat
     Y.resid.sq = (regr.df$Y - stats::predict(Y.fit))^2
-    se.hat.tau = sqrt(sum(Y.resid.sq * regr.df$gamma.sq/(1 - self.influence))) * scale.Y
+    se.hat.tau = sqrt(sum(Y.resid.sq * regr.df$gamma.sq/(1 - self.influence)^2)) * scale.Y
   }
 
   tau.plusminus = get.plusminus(max.bias, se.hat.tau, alpha)
@@ -214,7 +215,7 @@ plrd <- function (Y, X, threshold, W = NULL,
 
   rel.bias <- max.bias / se.hat.tau
   z.obs    <- abs(tau.hat) / se.hat.tau
-  pval = stats::pnorm(rel.bias - z.obs) + stats::pnorm(-rel.bias - z.obs)
+  pval = if(se.hat.tau == 0) as.numeric(abs(tau.hat) <= max.bias) else stats::pnorm(rel.bias - z.obs) + stats::pnorm(-rel.bias - z.obs)
 
   ci.lower = tau.hat - tau.plusminus
   ci.upper = tau.hat + tau.plusminus
@@ -258,7 +259,7 @@ plrd <- function (Y, X, threshold, W = NULL,
 #' @param alpha Coverage probability of confidence intervals.
 #' @param bin.width Bin width for discrete approximation.
 #' @param num.bucket Number of bins for discrete approximation. Can only be used if bin.width = NULL.
-#' @param use.spline Whether non-parametric components should be modeled as quadratic splines
+#' @param use.spline Whether non-parametric components should be modeled as cubic splines
 #'                   in order to reduce the number of optimization parameters, and potentially
 #'                   improving computational performance.
 #' @param spline.df Number of degrees of freedom (per running variable) used for spline computation.
@@ -295,22 +296,22 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
   }
 
   # Binning X to num.bucket many bins
-  bin.width = (max(X[, 1]) - min(X[, 1]))/num.bucket
+  if(is.null(bin.width)) bin.width = (max(X[, 1]) - min(X[, 1]))/num.bucket
   breaks = seq(min(X[, 1]) - bin.width/2, max(X[, 1]) + bin.width, by = bin.width)
   xx.grid = breaks[-1] - bin.width/2
-  num.bucket = length(xx.grid) # +1 than before
-  xx.grid = matrix(xx.grid, ncol = 1) # x.0 thru x.n, the bins are (x.i, x.{i+1}]
+  num.bucket = length(xx.grid)
+  xx.grid = matrix(xx.grid, ncol = 1) # grid points x.0, ..., x.n are the bin centers
   xx.centered = matrix(xx.grid - threshold, ncol = 1)
   zeroed.idx = max(which(xx.centered < 0)) + c(0, 1, 2) # where the grid crosses the threshold
 
-  idx.to.bucket = as.numeric(cut(X[, 1], breaks = breaks)) # putting X into bins (only 25 are non-empty)
+  idx.to.bucket = as.numeric(cut(X[, 1], breaks = breaks)) # bin of each observation
   fact = factor(idx.to.bucket, levels = as.character(1:num.bucket)) # labeling as factors
   bucket.map = Matrix::sparse.model.matrix(~fact + 0, transpose = TRUE)
 
   X.counts = as.numeric(bucket.map %*% rep(1, length(W))) # number of X's in each bin
   W.counts = as.numeric(bucket.map %*% W) # number of X's in each bin past the threshold
-  realized.idx.0 = which(X.counts > W.counts) # ids of bins b4 c that got some X in them
-  realized.idx.1 = which(W.counts > 0) # ids of bins after c that got some X in them
+  realized.idx.0 = which(X.counts > W.counts) # bins with observations below the threshold
+  realized.idx.1 = which(W.counts > 0) # bins with observations at or above the threshold
   num.realized.0 = length(realized.idx.0)
   num.realized.1 = length(realized.idx.1)
   selector.0 = Matrix::Diagonal(num.bucket, 1)[realized.idx.0, ] # sparse NxN diag with 1 at realized.idx.0
@@ -319,7 +320,7 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
                                           i = 1:length(zeroed.idx), j = zeroed.idx,
                                           x = rep(1, length(zeroed.idx))) # sparse 3xN with Id.3 in the zeroed place
   if(use.spline){
-    # Setting up B-spline basis; spline.df = 40 as default
+    # Cubic B-spline basis
     basis.mat.raw = splines::bs(xx.grid, degree = 3, df = spline.df, intercept = TRUE)
     class(basis.mat.raw) = "matrix"
     basis.mat = Matrix::Matrix(basis.mat.raw)
@@ -423,6 +424,5 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
              gamma.fun.1 = data.frame(xx=xx.grid[realized.idx.1,],
                                       gamma=gamma.1[realized.idx.1])
   )
-  #  class(ret) = "plrd"
   return(ret)
 }

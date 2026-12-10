@@ -7,6 +7,7 @@
 #' @keywords internal
 #' @noRd
 get.plusminus = function(max.bias, sampling.se, alpha = 0.95) {
+  if(sampling.se == 0) return(max.bias)
   rel.bias = max.bias/sampling.se
   zz = stats::uniroot(function(z) stats::pnorm(rel.bias - z) +
                         stats::pnorm(-rel.bias - z) + alpha - 1,
@@ -25,7 +26,7 @@ get.plusminus = function(max.bias, sampling.se, alpha = 0.95) {
 #' @keywords internal
 #' @noRd
 get.Lipschitz.constant <- function(y, x, threshold,
-                                   diff.curvatures = F, alpha.B = 0.05){
+                                   diff.curvatures = FALSE, alpha.B = 0.05){
   xc = x - threshold; w = xc >= 0
   df = data.frame(y=y, xc=xc, w=w)
   if(!diff.curvatures){
@@ -47,7 +48,234 @@ get.Lipschitz.constant <- function(y, x, threshold,
     B <- max(B1, B2)
   }
   eps = stats::sd(y)/(100*(stats::sd(x)^3))
-  return(B_hat <- max(B, eps))
+  max(B, eps)
+}
+
+# Pre-test for diff.curvatures. An F-test compares separate cubics on the two sides with a common quadratic
+# and cubic term. A goodness-of-fit check of the separate cubics decides whether the F-test is used; when the
+# check rejects, bias_aware_pretest decides instead.
+pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket){
+  W = as.numeric(xc >= 0)
+  if(min(length(unique(xc[W == 0])), length(unique(xc[W == 1]))) < 4){
+    warning("Fewer than 4 distinct X values on one side of the threshold, so the curvature test ",
+            "cannot be run; assuming a common second derivative at the threshold.", call. = FALSE)
+    return(list(diff.curvatures = FALSE, separate.cubics = FALSE))
+  }
+
+  # F-test
+  fit1 = stats::lm(y ~ W * I(xc) + I(xc^2) + I(xc^3))
+  fit2 = stats::lm(y ~ W * (I(xc) + I(xc^2) + I(xc^3)))
+  cubic.differs = isTRUE(as.numeric(stats::anova(fit1, fit2)[["Pr(>F)"]][2]) <= signif.curvature)
+
+  # bins on each side: the distinct values of xc, or up to 50 quantile bins
+  bins = integer(length(xc))
+  for(side in 0:1){
+    i = which(W == side)
+    v = xc[i]
+    if(length(unique(v)) <= 50){
+      b = match(v, sort(unique(v)))
+    } else {
+      probs = seq(0, 1, length.out = min(50, floor(length(v)/5)) + 1)
+      b = as.integer(cut(v, unique(stats::quantile(v, probs, names = FALSE)), include.lowest = TRUE))
+    }
+    bins[i] = 2 * b + side
+  }
+
+  # goodness-of-fit check: separate cubics plus bin indicators, on bins with at least two observations;
+  # HC3 Wald test that the bin indicators left after dropping collinear columns are zero
+  keep = tabulate(bins)[bins] > 1
+  Z = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3, W * xc^3)[keep, ]
+  lev = sort(unique(bins[keep]))
+  first = c(min(lev[lev %% 2 == 0]), min(lev[lev %% 2 == 1]))
+  M = cbind(Z, 1 * outer(bins[keep], setdiff(lev, first), `==`))
+  fit = qr(M)
+  cols = sort(fit$pivot[seq_len(fit$rank)])
+  test = match(cols[cols > ncol(Z)], cols)
+  pvalue = 1
+  if(length(test) > 0 && sum(keep) > length(cols)){
+    M = M[, cols, drop = FALSE]
+    fit = qr(M)
+    b = qr.coef(fit, y[keep])
+    r = qr.resid(fit, y[keep])
+    h = rowSums(qr.Q(fit)^2)
+    bread = chol2inv(qr.R(fit))
+    V = bread %*% crossprod(M * ifelse(1 - h > 1e-8, r/pmax(1 - h, 1e-8), 0)) %*% bread
+    pvalue = stats::pchisq(drop(crossprod(b[test], solve(V[test, test], b[test]))), length(test), lower.tail = FALSE)
+  }
+
+  diff.curvatures = if(pvalue > signif.curvature) cubic.differs else bias_aware_pretest(y, xc, signif.curvature, num.bucket)
+  list(diff.curvatures = diff.curvatures, separate.cubics = diff.curvatures || cubic.differs)
+}
+
+# Bias-aware test that the second derivatives on the two sides of the threshold are equal. The weights
+# estimate their difference with the smallest worst-case MSE when the third derivative on each side is
+# bounded as in get.Lipschitz.constant; returns TRUE when the test rejects at the given level.
+bias_aware_pretest <- function(y, xc, level, num.bucket){
+  # third-derivative bound on each side and residual variance, from separate cubic fits
+  w = xc >= 0
+  left = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = !w)
+  right = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = w)
+  s = sapply(list(left, right), function(fit) summary(fit)$coeff["I(xc^3)", 1:2])
+  B.side = pmax(6 * pmax(abs(s[1, ] + stats::qnorm(0.05/2) * s[2, ]), abs(s[1, ] - stats::qnorm(0.05/2) * s[2, ])),
+                stats::sd(y)/(100*(stats::sd(xc)^3)))
+  B = max(B.side)
+  sigma.sq = (sum(stats::residuals(left)^2) + sum(stats::residuals(right)^2))/(length(y) - 8)
+
+  # x scaled to [-1, 1]; buckets of x: its distinct values, or equal-width bins split at the threshold
+  scale = max(abs(xc))
+  x = xc/scale
+  B.scaled = B * scale^3
+  if(length(unique(x)) <= num.bucket){
+    bucket = match(x, sort(unique(x)))
+  } else {
+    key = 2 * floor((x - min(x))/diff(range(x)) * (num.bucket - 1)) + (x >= 0)
+    bucket = match(key, sort(unique(key)))
+  }
+
+  # weights are share * coefficient[bucket]; the variance of the estimate is sum(u^2) with
+  # coefficient = root^-1 u, and the moment constraints on u are E u = e
+  precision = rep(1/sigma.sq, length(x))
+  bucket.precision = as.vector(rowsum(precision, bucket))
+  share = precision/bucket.precision[bucket]
+  K = length(bucket.precision)
+  root = diag(sqrt(1/bucket.precision), K)
+  constraint = t(rowsum(share * cbind(w, 1 - w, w * x, (1 - w) * x, w * x^2/2, (1 - w) * x^2/2), bucket))
+  target = c(0, 0, 0, 0, 1, -1)
+  scaled = t(backsolve(root, t(constraint), transpose = TRUE))
+  row.norm = sqrt(rowSums(scaled^2))
+  if(any(row.norm == 0) || qr(t(scaled))$rank != nrow(scaled)){
+    stop("Insufficient running-variable support for the PLRD moment constraints. ",
+         "Use more buckets or a less restrictive curvature model.")
+  }
+  E = scaled/row.norm
+  e = target/row.norm
+
+  # worst-case bias of the weights gamma, in units of B.scaled, and its gradient in gamma
+  sides = lapply(list(which(x < 0), which(x >= 0)), function(idx){
+    d = abs(x[idx])
+    pos = which(d > 0)
+    knots = sort(unique(d[pos]))
+    list(idx = idx, d = d[pos], pos = pos, knots = knots, k = match(d[pos], knots))
+  })
+  worst.bias = function(gamma){
+    value = 0
+    gradient = numeric(length(x))
+    for(j in 1:2){
+      S = sides[[j]]
+      knots = S$knots
+      # between consecutive knots, the bias kernel is a quadratic q2 t^2 + q1 t + q0 in t from 0 to 1
+      mass = as.vector(rowsum(gamma[S$idx][S$pos], S$k))
+      tail.sum = function(v) rev(cumsum(rev(v)))
+      start = c(0, utils::head(knots, -1))
+      width = knots - start
+      m0 = tail.sum(mass)
+      m1 = tail.sum(mass * knots)
+      m2 = tail.sum(mass * knots^2)
+      q2 = width^2 * m0/2
+      q1 = width * (start * m0 - m1)
+      q0 = (m2 - 2 * start * m1 + start^2 * m0)/2
+      # roots of each quadratic in [0, 1]
+      size = pmax(abs(q2), abs(q1), abs(q0))
+      size[size == 0] = 1
+      s2 = q2/size
+      s1 = q1/size
+      s0 = q0/size
+      tol = 32 * .Machine$double.eps
+      r1 = r2 = numeric(length(knots))
+      disc = s1^2 - 4 * s2 * s0
+      quad = which(abs(s2) > tol & disc >= 0)
+      sq = sqrt(pmax(disc[quad], 0))
+      st = -0.5 * (s1[quad] + ifelse(s1[quad] >= 0, sq, -sq))
+      r1[quad] = st/s2[quad]
+      r2[quad] = ifelse(st != 0, s0[quad]/st, -s1[quad]/(2 * s2[quad]))
+      lin = abs(s2) <= tol & abs(s1) > tol
+      r1[lin] = -s0[lin]/s1[lin]
+      r1[!is.finite(r1)] = 0
+      r2[!is.finite(r2)] = 0
+      r1 = pmin(1, pmax(0, r1))
+      r2 = pmin(1, pmax(0, r2))
+      # integral of the absolute kernel, piece by piece between the roots
+      brk = cbind(0, pmin(r1, r2), pmax(r1, r2), 1)
+      v = 0
+      i0 = i1 = i2 = numeric(length(knots))
+      for(l in 1:3){
+        lo = brk[, l]
+        up = brk[, l + 1]
+        mid = (lo + up)/2
+        sgn = sign((q2 * mid + q1) * mid + q0)
+        p0 = up - lo
+        p1 = (up^2 - lo^2)/2
+        p2 = (up^3 - lo^3)/3
+        v = v + sum(sgn * width * (q0 * p0 + q1 * p1 + q2 * p2))
+        i0 = i0 + sgn * width * p0
+        i1 = i1 + sgn * width * (start * p0 + width * p1)
+        i2 = i2 + sgn * width * (start^2 * p0 + 2 * start * width * p1 + width^2 * p2)
+      }
+      c0 = cumsum(i0)
+      c1 = cumsum(i1)
+      c2 = cumsum(i2)
+      g = numeric(length(S$idx))
+      g[S$pos] = (S$d^2 * c0[S$k] - 2 * S$d * c1[S$k] + c2[S$k])/2
+      value = value + B.side[j]/B * max(0, v)
+      gradient[S$idx] = B.side[j]/B * g
+    }
+    list(value = value, gradient = gradient)
+  }
+
+  # cutting-plane minimization of the variance plus the squared worst-case bias: each iteration solves
+  # a dual quadratic program over the current cuts (lower bound), evaluates the objective at its
+  # projection onto the moment constraints (upper bound), and adds a cut from the bias gradient
+  m = nrow(E)
+  ineq = -seq_len(m)
+  R = chol(tcrossprod(E))
+  A = cbind(rbind(t(E), 0), c(rep(0, K), 1))
+  bvec = c(e, 0)
+  best = list(objective = Inf)
+  lower = -Inf
+  gap = Inf
+  for(iteration in 1:1000){
+    gram = crossprod(A)
+    mult = tryCatch(quadprog::solve.QP(gram/2 + diag(1e-12 * max(diag(gram)), ncol(A)), bvec,
+                                       diag(ncol(A))[, ineq, drop = FALSE], numeric(ncol(A) - m))$solution,
+                    error = identity)
+    if(inherits(mult, "error")){
+      if(iteration == 1) stop("The primal optimizer failed: ", conditionMessage(mult))
+      warning("The primal optimizer stopped at iteration ", iteration, " (", conditionMessage(mult),
+              "); keeping its best weights, with relative gap ", signif(gap/max(best$objective, 1e-30), 3), ".",
+              call. = FALSE)
+      break
+    }
+    mult[ineq] = pmax(0, mult[ineq])
+    z = drop(A %*% mult)/2
+    lower = max(lower, sum(bvec * mult) - sum(z^2))
+    u = z[seq_len(K)]
+    u = u - drop(crossprod(E, backsolve(R, forwardsolve(t(R), drop(E %*% u) - e))))
+    coefficient = backsolve(root, u)
+    gamma = share * coefficient[bucket]
+    bias = worst.bias(gamma)
+    upper = sum(u^2) + (B.scaled * bias$value)^2
+    if(upper < best$objective){
+      best = list(gamma = gamma, bias.norm = bias$value, coefficient = coefficient, objective = upper)
+    }
+    gap = max(0, best$objective - lower)
+    if(gap <= 1e-7 * max(best$objective, 1e-30)) break
+    active = c(seq_len(m), m + which(mult[ineq] > 0))
+    A = A[, active, drop = FALSE]
+    bvec = bvec[active]
+    cut = c(-B.scaled * backsolve(root, as.vector(rowsum(share * bias$gradient, bucket)), transpose = TRUE), 1)
+    A = cbind(A, cut/sqrt(sum(cut^2)))
+    bvec = c(bvec, 0)
+  }
+  if(max(abs(drop(constraint %*% best$coefficient) - target)) > 1e-7){
+    stop("The optimizer did not satisfy the moment constraints.")
+  }
+
+  # estimate on the original scale, its HC3 standard error, and the bias-aware test
+  a = best$gamma/scale^2
+  nz = a != 0
+  quad.fit = stats::lm(y ~ w * (xc + I(xc^2)), weights = a^2, subset = nz)
+  se = sqrt(sum(a[nz]^2 * stats::residuals(quad.fit)^2/(1 - stats::hatvalues(quad.fit))^2))
+  abs(sum(a * y)) > get.plusminus(B * scale * best$bias.norm, se, 1 - level)
 }
 
 #' Extract plrd coefficient
@@ -209,7 +437,7 @@ fit_constrained_spline = function(y, x, w, spline.df, B, diff.curvatures) {
 find_weight_window <- function(x, percentage.cumulative.weights = 0.99) {
   if (percentage.cumulative.weights <= 0 || percentage.cumulative.weights > 1) {
     stop("`percentage.cumulative.weights` must be in (0, 1].")
-    }
+  }
   xs0 <- x$gamma.fun.0[[1]]; gs0 <- x$gamma.fun.0[[2]]  # below
   xs1 <- x$gamma.fun.1[[1]]; gs1 <- x$gamma.fun.1[[2]]  # above
 
@@ -361,7 +589,7 @@ plot.plrd = function(x,
                      annotate.tau = FALSE, ...) {
   op <- graphics::par(no.readonly = TRUE)
   threshold <- x$threshold
-  ge.threshold <- as.numeric(x$X >= threshold) # Introduce to avoid any issues for implementation of fuzzy RD.
+  ge.threshold <- as.numeric(x$X >= threshold)
   full_df = data.frame(Xc = (x$X - threshold),
                        Y0 = (x$Y - x$tau.hat * ge.threshold),
                        ge.threshold  = ge.threshold)
@@ -376,12 +604,12 @@ plot.plrd = function(x,
     diff.curvatures = x$diff.curvatures
   )
 
-  # Plot model only in a window [threshold - l below, threshold + l above] containing the specified cumulative absolute weights
+  # Window [x_lo, x_hi] holding the specified share of cumulative absolute weights on each side
   windows.effective.support  = find_weight_window(x, percentage.cumulative.weights)
   x_lo = threshold - windows.effective.support$l_below
   x_hi = threshold + windows.effective.support$l_above
 
-  # Generate grid on running variable for x coordinates with corresponding y coordinates
+  # Fitted curves on a grid inside the window
   step = min(threshold - x_lo, x_hi - threshold) / 200
   xx_left  = seq(x_lo, threshold, by = step)
   xx_right = seq(threshold, x_hi, by = step)
@@ -389,7 +617,7 @@ plot.plrd = function(x,
   yy_left  = fit$predict(xx_left - threshold, 0)
   yy_right = fit$predict(xx_right - threshold, 1) + x$tau.hat
 
-  # Extract weight coordinates
+  # Weight coordinates
   xs0 <- x$gamma.fun.0[[1]]
   ys0 <- x$gamma.fun.0[[2]]
   xs1 <- x$gamma.fun.1[[1]]
@@ -404,6 +632,56 @@ plot.plrd = function(x,
   pch = if ("pch" %in% names(args)) rep(args$pch, length.out = 2) else NULL
   cex = if ("cex" %in% names(args)) rep(args$cex, length.out = 2) else c(.5, .5)
   args[c("col", "pch", "cex")] = NULL
+
+  # Data, fitted curves, threshold, window and optional brace
+  draw_data = function(width.mult) {
+    graphics::points(
+      x$X, x$Y,
+      col = cols[ge.threshold + 1],
+      pch = if (is.null(pch)) 1 else pch[ge.threshold + 1],
+      cex = cex[ge.threshold + 1]
+    )
+    graphics::lines(xx_left,  yy_left,  col = 'black', lwd = 3)
+    graphics::lines(xx_right, yy_right, col = 'black', lwd = 3)
+    graphics::abline(v = threshold, lwd = 1.5, lty = 2)
+    graphics::abline(v = c(x_lo, x_hi), lwd = 1.5, lty = 3)
+    if(annotate.tau){
+      draw_tau_brace(
+        threshold,
+        fit,
+        x$tau.hat,
+        width.mult = width.mult,
+        col = cols[3]
+      )
+    }
+  }
+
+  # Weights as points, or as interpolating splines when there are at most 40 distinct values
+  draw_weights = function() {
+    if (length (unique(c(xs0, xs1))) > 40) {
+      graphics::points(
+        xs0, ys0,
+        col = cols[1],
+        pch = if (is.null(pch)) 20 else pch[1],
+        cex = cex[1]
+      )
+      graphics::points(
+        xs1, ys1,
+        col = cols[2],
+        pch = if (is.null(pch)) 20 else pch[2],
+        cex = cex[2]
+      )
+    } else {
+      for (j in split(seq_along(xs0), cumsum(c(TRUE, diff(xs0) <= 0))))
+        graphics::lines(stats::spline(xs0[j], ys0[j], n = 20 * length(j)), col = cols[1], lwd = 1)
+      for (j in split(seq_along(xs1), cumsum(c(TRUE, diff(xs1) <= 0))))
+        graphics::lines(stats::spline(xs1[j], ys1[j], n = 20 * length(j)), col = cols[2], lwd = 1)
+    }
+    graphics::abline(v = c(x_lo, x_hi), lwd = 1.5, lty = 3)
+    graphics::abline(v = threshold, lwd = 1.5, lty = 2)
+    graphics::abline(h = 0, lwd = 1.5, lty = 2)
+  }
+
   if (is.null(dim(x$gamma))) {
     if (!"xlim" %in% names(args)) args$xlim = if (type == "weights") range(xs0, xs1) else range(x$X)
     if (!"ylim" %in% names(args)) args$ylim = if (type == "weights") range(ys0, ys1) else range(x$Y)
@@ -414,73 +692,18 @@ plot.plrd = function(x,
       graphics::layout(matrix(1))
       graphics::par(mar = c(4.5, 4.5, 2, 2))
       do.call(graphics::plot, args)
-      graphics::points(
-        x$X, x$Y,
-        col = cols[ge.threshold + 1],
-        pch = if (is.null(pch)) 1 else pch[ge.threshold + 1],
-        cex = cex[ge.threshold + 1]
-      )
-      graphics::lines(xx_left,  yy_left,  col = 'black', lwd = 3)
-      graphics::lines(xx_right, yy_right, col = 'black', lwd = 3)
-      graphics::abline(v = threshold, lwd = 1.5, lty = 2)
-      graphics::abline(v = c(x_lo, x_hi), lwd = 1.5, lty = 3)
-      if(annotate.tau){
-        draw_tau_brace(
-          threshold,
-          fit,
-          x$tau.hat,
-          col = cols[3]
-        )
-      }
+      draw_data(width.mult = 1)
     } else if (type == "weights"){
       graphics::layout(matrix(1))
       graphics::par(mar = c(4.5, 4.5, 2, 2))
       do.call(graphics::plot, utils::modifyList(args, list(type = "n")))
-      if (length (unique(c(xs0, xs1))) > 40) {
-        graphics::points(
-          xs0, ys0,
-          col = cols[1],
-          pch = if (is.null(pch)) 20 else pch[1],
-          cex = cex[1]
-        )
-        graphics::points(
-          xs1, ys1,
-          col = cols[2],
-          pch = if (is.null(pch)) 20 else pch[2],
-          cex = cex[2]
-        )
-      } else {
-        graphics::lines(xs0, ys0, col = cols[1], lwd = 1)
-        graphics::lines(xs1, ys1, col = cols[2], lwd = 1)
-      }
-      graphics::abline(v = c(x_lo, x_hi),
-                       lwd = 1.5, lty = 3)
-      graphics::abline(v = threshold, lwd = 1.5, lty = 2)
-      graphics::abline(h = 0, lwd = 1.5, lty = 2)
+      draw_weights()
     } else if (type == "combined"){
       graphics::layout(matrix(1:2, ncol = 1), heights = c(4, 3.5))
       graphics::par(mar = c(0, 4.5, 2, 2))
       do.call(graphics::plot, utils::modifyList(args, list(xaxt = "n", yaxt = "n")))
       graphics::axis(2, las = 1)
-      graphics::points(
-        x$X, x$Y,
-        col = cols[ge.threshold + 1],
-        pch = if (is.null(pch)) 1 else pch[ge.threshold + 1],
-        cex = cex[ge.threshold + 1]
-      )
-      graphics::lines(xx_left,  yy_left,  col = 'black', lwd = 3)
-      graphics::lines(xx_right, yy_right, col = 'black', lwd = 3)
-      graphics::abline(v = threshold, lwd = 1.5, lty = 2)
-      graphics::abline(v = c(x_lo, x_hi), lwd = 1.5, lty = 3)
-      if(annotate.tau){
-        draw_tau_brace(
-          threshold,
-          fit,
-          x$tau.hat,
-          width.mult = 1.25,
-          col = cols[3]
-        )
-      }
+      draw_data(width.mult = 1.25)
       graphics::par(mar = c(4.5, 4.5, 0, 2))
       plot(
         NA, type = "n",
@@ -492,27 +715,7 @@ plot.plrd = function(x,
       )
       graphics::axis(2, at = pretty(range(ys0, ys1), n = 4),
                      las = 1, cex.axis = 0.9)
-      if (length (unique(c(xs0, xs1))) > 40) {
-        graphics::points(
-          xs0, ys0,
-          col = cols[1],
-          pch = if (is.null(pch)) 20 else pch[1],
-          cex = cex[1]
-        )
-        graphics::points(
-          xs1, ys1,
-          col = cols[2],
-          pch = if (is.null(pch)) 20 else pch[2],
-          cex = cex[2]
-        )
-      } else {
-        graphics::lines(xs0, ys0, col = cols[1], lwd = 1)
-        graphics::lines(xs1, ys1, col = cols[2], lwd = 1)
-      }
-      graphics::abline(v = c(x_lo, x_hi),
-                       lwd = 1.5, lty = 3)
-      graphics::abline(v = threshold, lwd = 1.5, lty = 2)
-      graphics::abline(h = 0, lwd = 1.5, lty = 2)
+      draw_weights()
     } else {
       stop("Please select plot type among 'default', 'weights', or 'combined'.")
     }
@@ -535,7 +738,6 @@ plot.plrd = function(x,
 #' Compute MSE-optimal Imbens-Kalyanaraman bandwidth for a sharp RD.
 #'
 #' This convenience function computes weights using the Imbens-Kalyanaraman bandwidth procedure.
-#' The code does exactly what the MATLAB code available on the author's website does.
 #'
 #' @param Y The outcomes.
 #' @param X The running variable.

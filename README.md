@@ -1,10 +1,10 @@
 # plrd
 Partially Linear Regression Discontinuity Inference, as proposed by Ghosh, Imbens and Wager (2025).
 
-The development version of this package can be installed using devtools:
+The development version of this package can be installed using remotes:
 
 ```R
-devtools::install_github("ghoshadi/plrd")
+remotes::install_github("ghoshadi/plrd")
 ```
 Replication files for Ghosh, Imbens and Wager (2025) are available in
 the directory `Experiments`.
@@ -27,7 +27,7 @@ plot(out, type = "weights")
 
 #### References
 Aditya Ghosh, Guido Imbens and Stefan Wager.
-<b>PLRD : Partially Linear Regression Discontinuity Inference.</b>, [arXiv preprint arXiv:2503.09907](https://arxiv.org/abs/2503.09907).
+**PLRD: Partially Linear Regression Discontinuity Inference.** [arXiv preprint arXiv:2503.09907](https://arxiv.org/abs/2503.09907).
 
 
 #### Funding

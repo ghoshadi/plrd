@@ -11,7 +11,7 @@ test_that("plot plrd rejects invalid plot types and effective support windows", 
   expect_error(find_weight_window(fit, percentage.cumulative.weights = 0))
   expect_error(find_weight_window(fit, percentage.cumulative.weights = -0.2))
 
-  # Test whether computing weight window errors on valid cumulative percentage
+  # Test that computing the weight window does not error on valid cumulative percentages
   expect_no_error(find_weight_window(fit, percentage.cumulative.weights = 0.99))
   expect_no_error(find_weight_window(fit, percentage.cumulative.weights = 1)) # Shows all weights
 

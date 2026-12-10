@@ -1,0 +1,19 @@
+{
+  "batch_size": 2048,
+  "c": 0.061407747041471714,
+  "c_prob": 0.5244827586206896,
+  "critic_lr": 3e-05,
+  "critic_steps": 8,
+  "dataset": "Akhtari_teacher",
+  "device": "cpu",
+  "elapsed_seconds": 1148.1611557006836,
+  "epochs": 2501,
+  "generator_dropout": 0.0,
+  "generator_lr": 3e-05,
+  "left_rows": 13689,
+  "right_rows": 12410,
+  "rows": 26099,
+  "seed": 0,
+  "source": "Akhtari, Moreira, and Trucco (2022); CCFPT teacher/headmaster binary outcome expthisschl_lessthan2_DPB with x=-pX",
+  "threads": 32
+}
