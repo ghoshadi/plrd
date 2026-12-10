@@ -1,6 +1,6 @@
 test_that("plot plrd rejects invalid plot types and effective support windows", {
   set.seed(42)
-  n <- 5000
+  n <- 1000
   threshold <- 2
   X <- rnorm(n, mean = threshold, sd = 1)
   Y <- 0.5 - 0.2 * X + 1.2 * as.numeric(X >= threshold) + rnorm(n, sd = 0.3)
@@ -36,7 +36,7 @@ test_that("plot plrd rejects invalid plot types and effective support windows", 
 
 test_that("plotting runs across settings and types without error", {
   set.seed(42)
-  n <- 10000
+  n <- 1000
   threshold <- 2
 
   # setting 1: uniform X, shallow sigmoid at threshold
