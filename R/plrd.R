@@ -64,11 +64,11 @@ plrd <- function (Y, X, threshold, W = NULL,
   if(length(X)!=length(Y)){
     stop("Running variable (X) and response (Y) cannot have different lengths!")
   }
-  if((threshold < range(X)[1])||(threshold > range(X)[2])){
-    stop("Threshold must be within the range of the running variable.")
-  }
   if(anyNA(Y) || anyNA(X)){
     stop("Please remove any NA values present in X or Y.")
+  }
+  if((threshold < range(X)[1])||(threshold > range(X)[2])){
+    stop("Threshold must be within the range of the running variable.")
   }
 
   if(sum(X == threshold) > 0){

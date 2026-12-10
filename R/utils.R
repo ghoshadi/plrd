@@ -71,7 +71,7 @@ pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket){
   bins = integer(length(xc))
   for(side in 0:1){
     i = which(W == side)
-    v = xc[i]
+    v = abs(xc[i])
     if(length(unique(v)) <= 50){
       b = match(v, sort(unique(v)))
     } else {
@@ -86,7 +86,7 @@ pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket){
   keep = tabulate(bins)[bins] > 1
   Z = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3, W * xc^3)[keep, ]
   lev = sort(unique(bins[keep]))
-  first = c(min(lev[lev %% 2 == 0]), min(lev[lev %% 2 == 1]))
+  first = tapply(lev, lev %% 2, min)
   M = cbind(Z, 1 * outer(bins[keep], setdiff(lev, first), `==`))
   fit = qr(M)
   cols = sort(fit$pivot[seq_len(fit$rank)])
