@@ -2,7 +2,7 @@ Package: plrd
 Title: Partially Linear Regression Discontinuity Inference
 Version: 0.0.2
 Authors@R: c(
-    person("Aditya", "Ghosh", role = c("aut", "cre"), email = "ghoshadi@stanford.edu"),
+    person("Aditya", "Ghosh", role = c("aut", "cre"), email = "ghoshadi26@gmail.com"),
     person("Guido", "Imbens", role = "aut"),
     person("Erik", "Sverdrup", role = "aut"),
     person("Stefan", "Wager", role = "aut")

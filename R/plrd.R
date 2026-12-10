@@ -21,7 +21,7 @@
 #'                   in order to reduce the number of optimization parameters, and potentially
 #'                   improving computational performance.
 #' @param spline.df Number of degrees of freedom (per running variable) used for spline computation. Default (NULL) is 40.
-#' @param seed Random seed for reproducibility.
+#' @param seed Random seed for the sample splits. Applied through `withr::with_seed()` so that the user's random number state is left unchanged.
 #' @param use.homoskedastic.variance Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroskedastic standard errors).
 #' @param verbose Whether the optimizer should print progress information.
 #' @return A trained plrd object containing the PLRD estimator, half width of confidence interval and other auxiliary objects such as MSE-optimal weights, worst-case bias, Lipschitz constant, etc.

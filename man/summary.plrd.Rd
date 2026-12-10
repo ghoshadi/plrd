@@ -11,6 +11,9 @@
 
 \item{...}{Additional arguments (currently ignored).}
 }
+\value{
+A data frame with the estimate, the confidence interval and the p-value.
+}
 \description{
 plrd summary
 }

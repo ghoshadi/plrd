@@ -57,7 +57,7 @@ improving computational performance.}
 
 \item{spline.df}{Number of degrees of freedom (per running variable) used for spline computation. Default (NULL) is 40.}
 
-\item{seed}{Random seed for reproducibility.}
+\item{seed}{Random seed for the sample splits. Applied through \code{withr::with_seed()} so that the user's random number state is left unchanged.}
 
 \item{use.homoskedastic.variance}{Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroskedastic standard errors).}
 

@@ -11,6 +11,9 @@
 
 \item{...}{Additional arguments (currently ignored).}
 }
+\value{
+A named vector with the plrd estimate.
+}
 \description{
 Extract plrd coefficient
 }

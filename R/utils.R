@@ -281,6 +281,7 @@ bias_aware_pretest <- function(y, xc, level, num.bucket){
 #' Extract plrd coefficient
 #' @param object plrd object
 #' @param ... Additional arguments (currently ignored).
+#' @return A named vector with the plrd estimate.
 #' @export
 coef.plrd = function(object, ...) {
   c(estimate = object$tau.hat)
@@ -291,6 +292,7 @@ coef.plrd = function(object, ...) {
 #' @param digits number of digits to print
 #' @param percentage.cumulative.weights The percentage of the cumulative absolute weights to determine effective sample size
 #' @param ... Additional arguments passed to print methods.
+#' @return The plrd object, invisibly.
 #' @export
 print.plrd = function(x, digits = max(3, getOption("digits") - 3), percentage.cumulative.weights = 0.99, ...) {
   cat(paste0("Partially linear regression discontinuity inference: \n"))
@@ -308,6 +310,7 @@ print.plrd = function(x, digits = max(3, getOption("digits") - 3), percentage.cu
 #' plrd summary
 #' @param object plrd object
 #' @param ... Additional arguments (currently ignored).
+#' @return A data frame with the estimate, the confidence interval and the p-value.
 #' @export
 summary.plrd = function(object, ...) {
   out = data.frame(
@@ -588,6 +591,8 @@ plot.plrd = function(x,
                      spline.df = 3,
                      annotate.tau = FALSE, ...) {
   op <- graphics::par(no.readonly = TRUE)
+  on.exit(graphics::par(op), add = TRUE) # restore par
+  on.exit(graphics::layout(1), add = TRUE) # reset layout to 1 panel
   threshold <- x$threshold
   ge.threshold <- as.numeric(x$X >= threshold)
   full_df = data.frame(Xc = (x$X - threshold),
@@ -719,8 +724,6 @@ plot.plrd = function(x,
     } else {
       stop("Please select plot type among 'default', 'weights', or 'combined'.")
     }
-    on.exit(graphics::par(op), add = TRUE) # restore par
-    on.exit(graphics::layout(1), add = TRUE) # reset layout to 1 panel
   } else {
     stop("Corrupted object.")
   }

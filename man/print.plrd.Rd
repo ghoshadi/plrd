@@ -20,6 +20,9 @@
 
 \item{...}{Additional arguments passed to print methods.}
 }
+\value{
+The plrd object, invisibly.
+}
 \description{
 Print a plrd object
 }
