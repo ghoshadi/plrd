@@ -116,6 +116,8 @@ dgp_ccft <- function(n, model = 2L, p_extra = 0L,
 # correlated with the outcome error are specific to Kreiß-Rothe.
 # Sparse: alpha_k=2/k^2. Dense: alpha=.3883765 for first 50, then zero.
 # Published p=200, n=1000, 10000 replications; other p values are extensions.
+# Changing either SD preserves the published covariate/error correlations;
+# defaults give the source covariance .8*sqrt(6)*.1295^2/(pi*k).
 dgp_kreiss_rothe <- function(n, p = 200L, signal = c("sparse", "dense"),
                              noise_sd = .1295, covariate_sd = .1353) {
   stress_check_n(n)
@@ -129,7 +131,8 @@ dgp_kreiss_rothe <- function(n, p = 200L, signal = c("sparse", "dense"),
   treated <- X >= 0
   Z <- matrix(stats::rnorm(n * p, sd = covariate_sd), nrow = n, ncol = p,
               dimnames = list(NULL, paste0("Z", seq_len(p))))
-  v <- .8 * sqrt(6) * noise_sd^2 / (pi * seq_len(p))
+  correlation <- .8 * sqrt(6) * .1295 / (.1353 * pi * seq_len(p))
+  v <- correlation * noise_sd * covariate_sd
   residual_variance <- noise_sd^2 - sum(v^2) / covariate_sd^2
   if (residual_variance < -1e-12)
     stop("noise_sd and covariate_sd imply an invalid joint covariance matrix")

@@ -27,6 +27,9 @@ for (p in names(truth))
          paste("Incorrect exact polynomial target:", p))
 assert(abs(dgp_ccft(20)$tau - .0494) < 1e-12, "CCFT cutoff covariate mean omitted.")
 assert(abs(dgp_kreiss_rothe(20)$tau - .02) < 1e-12, "KR covariate truth incorrect.")
+for (sd in c(0, .01, 1, 10))
+  assert(all(is.finite(dgp_kreiss_rothe(20, noise_sd = sd)$Y)),
+         "Scaling KR noise made the joint covariance invalid.")
 
 # Every SPEC row is actually generatable; bound sample size, but retain at least
 # 200 observations so balanced 200-location configurations remain meaningful.
