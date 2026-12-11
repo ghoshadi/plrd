@@ -79,7 +79,7 @@ caveats are in the comments above the functions.
 | `froelich_huber.R` | `dgp_froelich_huber()`: balanced sharp design with quadratic covariate effects. |
 | `chib_greenberg_simoni.R` | `dgp_cgs()`: nonlinear scalar covariate, normal-mixture errors and unequal side scales. |
 | `clustered.R` | `dgp_clustered()`: shared cluster scores and random-effects errors, five mean profiles, and a cluster ID for every observation (including ICC-zero controls). |
-| `support_variance_stress.R` | `dgp_support_variance()`: new support, cutoff-gap, mass-imbalance, cutoff-atom, and heteroskedasticity extensions with variance ratios capped at 10. |
+| `support_variance_stress.R` | `dgp_support_variance()`: new support, cutoff-gap, mass-imbalance, cutoff-atom, and heteroskedasticity extensions. |
 
 The original BART/CATE calibration exercises, subgroup-pooling studies,
 multi-score treatment-feedback studies, empirical resampling, WGAN designs,
@@ -142,12 +142,12 @@ Additional slices vary the nearest-cutoff gap, side probabilities, and exact
 cutoff atoms. Balanced sampling rounds expected cell counts; rare locations can
 still be empty. The returned sample diagnostics always measure realized support.
 
-Variance sweeps use population-normalized side jumps in both directions,
+SPEC's variance sweeps use population-normalized side jumps in both directions,
 cutoff spikes, and cutoff dips, with max/min variance ratios of 1 and 10.
-The extension generator accepts ratios from 1 through 10. Normalization uses
-the known population distribution rather than the realized sample, keeping
-average noise variance fixed. Degenerate
-choices with no mass in a designated region cannot realize the requested ratio;
+The extension generator accepts any finite variance ratio at least 1.
+Normalization uses the known population distribution rather than the realized
+sample, keeping average noise variance fixed. Degenerate choices with no mass
+in a designated region cannot realize the requested ratio;
 the generator reports the population variance and actual conditional variances.
 
 Discrete-support targets are defined by the DGP's specified underlying response
@@ -234,7 +234,7 @@ Rscript tests/stress-test/check.R
 
 The deterministic checks exercise every SPEC row at a bounded valid sample size,
 exact PLRD pure-noise draws, analytic targets, ten-location support, cutoff atoms,
-variance normalization at the cap of 10, cluster-label validation and end-to-end
+variance normalization at ratio 10, cluster-label validation and end-to-end
 alignment, RNG replay, oracle separation, and failure and summary accounting.
 The core checks use mock adapters and require no optional packages. When rdrobust
 is installed, an additional regression compares clustered LLR directly with its
