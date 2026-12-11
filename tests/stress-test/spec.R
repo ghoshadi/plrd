@@ -5,6 +5,8 @@
 make_stress_spec <- function() {
   rows <- list()
   next_rng_id <- 0L
+  # Reserve removed catalogue entries without renumbering retained RNG streams.
+  retire <- function(count = 1L) next_rng_id <<- next_rng_id + count
   add <- function(id, generator, n, args = list(), suite = "literature",
                   origin = "literature", source, location, url,
                   paper_reps = NA_integer_, validity = "standard", notes = "") {
@@ -63,12 +65,8 @@ make_stress_spec <- function() {
   poly("wu2022", c("wu_common_quintic", "wu_piecewise_quintic", "wu_cubic"), c(300L, 500L),
        "Wu (2021/2022 WP)", "https://arxiv.org/abs/2110.00921",
        "Section 6.1, sharp branch; source-specific quintic coefficients", 300L)
-  for (p in c("hinne_linear", "quad", "cubic", "hinne_lee", "cate1", "cate2", "hinne_ludwig", "hinne_curvature"))
-    for (effect in seq(0, 4, .5)) add(paste0("hinne2022_", p, "_d", effect),
-      "dgp_polynomial", 100L, list(profile = p, score = "uniform", noise_sd = 1, tau = effect),
-      source = "Hinne, Leeftink, van Gerven and Ambrogioni (2022)",
-      location = "Simulations, polynomial functions and effect-size configurations",
-      url = "https://doi.org/10.1371/journal.pone.0270310", paper_reps = 100L)
+  # Hinne's 72 n=100 settings cannot supply 80 observations on each side.
+  retire(72L)
   for (p in c("L1", "LM1", "L2", "LM2", "J1")) for (n in c(500L, 5000L, 50000L))
     add(paste0("long_rooklyn2024_", p, "_", n), "dgp_long_rooklyn", n,
         list(profile = p), source = "Long and Rooklyn (2024)", location = "Section 3, five DGPs",
@@ -82,20 +80,30 @@ make_stress_spec <- function() {
       paper_reps = 11000L,
       notes = "Source writes variance, not SD; prose/table design numbering differs.")
   for (gl in c(5L, 25L, 50L)) for (gr in c(5L, 25L, 50L))
-    for (j in 1:3) for (n in c(100L, 1000L, 10000L))
+    for (j in 1:3) for (n in c(100L, 1000L, 10000L)) {
+      # PR #37 needs at least eight strata of ten observations per side.
+      if (gl < 8L || gr < 8L || n < 160L) {
+        retire()
+        next
+      }
       add(paste("kr2018", gl, gr, j, n, sep = "_"), "dgp_kr2018", n,
         list(support_left = gl, support_right = gr,
              lambda = list(c(0, 0), c(.05, 0), c(0, .05))[[j]]),
         source = "Kolesar and Rothe (2018)", location = "Supplement S.2, synthetic grid designs",
         url = "https://arxiv.org/html/1606.04086",
         notes = "Each side has probability 1/2; per-point masses normalized accordingly.")
+    }
   for (design in 1:8) for (het in c(FALSE, TRUE)) for (n in c(200L, 500L, 1000L))
     add(paste("babii_kumar2023", design, het, n, sep = "_"), "dgp_isotonic", n,
       list(design = design, heteroskedastic = het),
       source = "Babii and Kumar (2023)", location = "Section 4 and Supplement SM.3",
       url = "https://ababii.github.io/papers/irdd.pdf", paper_reps = 5000L)
   for (err in c("normal", "t3")) for (het in c(FALSE, TRUE))
-    for (n in c(50L, 250L, 2500L))
+    for (n in c(50L, 250L, 2500L)) {
+      if (n < 160L) {
+        retire()
+        next
+      }
       add(paste("sales_hansen2020", err, het, n, sep = "_"), "dgp_sales_hansen", n,
         list(error = err, heterogeneous = het, standardization = "sample"),
         source = "Sales and Hansen (2020)", location = "Section 5.1; authors' simCIhet.r",
@@ -104,15 +112,21 @@ make_stress_spec <- function() {
         origin = if (err == "normal" && het) "extension" else "literature",
         validity = if (err == "t3" || het) "dependence" else "standard",
         notes = "Authors' sample-SD normalization couples observations; population option also available.")
+    }
   for (shape in c("linear", "antisymmetric", "sine"))
     add(paste0("sales_hansen2020_shape_", shape), "dgp_sales_hansen_shapes", 500L,
       list(shape = shape), source = "Sales and Hansen (2020)", location = "Section 5.2, makeDataShapes()",
       url = "https://github.com/adamSales/lrd/blob/master/R/simCIhet.r", paper_reps = 5000L)
 
-  for (trials in c(5L, 10L, 25L, 50L, 100L, 200L)) for (n in c(1000L, 2000L, 10000L))
+  for (trials in c(5L, 10L, 25L, 50L, 100L, 200L)) for (n in c(1000L, 2000L, 10000L)) {
+    if (trials %in% c(5L, 10L)) {
+      retire() # Fewer than eight possible score locations on each side.
+      next
+    }
     add(paste("eckles2025_binomial", trials, n, sep = "_"), "dgp_eckles_binomial", n,
       list(trials = trials), source = "Eckles, Ignatiadis, Wager and Wu (2025)",
       location = "Section 9.1, Table 2", url = "https://arxiv.org/html/2004.09458", paper_reps = 1000L)
+  }
   for (noise in c("normal", "t6", "laplace"))
     add(paste0("eckles2025_continuous_", noise), "dgp_eckles_continuous", 10000L,
       list(noise = noise), source = "Eckles, Ignatiadis, Wager and Wu (2025)",
@@ -159,7 +173,7 @@ make_stress_spec <- function() {
       url = "https://doi.org/10.1080/07350015.2017.1421544", paper_reps = 1000L,
       notes = "Only balanced covariates; discontinuous-covariate settings are excluded.")
   # Reserve retired discontinuous-covariate streams so retained scenarios replay.
-  next_rng_id <- next_rng_id + 2L
+  retire(2L)
   for (n in c(500L, 2000L)) add(paste0("cgs2023_n", n), "dgp_cgs", n,
     source = "Chib, Greenberg and Simoni (2023)", location = "Section 6.1, Table 9",
     url = "https://siddharthachib.org/papers/cgsrdd2021.pdf", paper_reps = 1000L)
@@ -171,34 +185,37 @@ make_stress_spec <- function() {
         url = "https://www.census.gov/content/dam/Census/library/working-papers/2015/adrm/carra-wp-2015-06.pdf",
         validity = if (icc == 0) "standard" else "dependence")
   # Reserve the five retired donut-family RNG streams as well.
-  next_rng_id <- next_rng_id + 5L
+  retire(5L)
 
   extension <- function(id, n, args, suite) add(id, "dgp_support_variance", n,
     args, suite = suite, origin = "extension", source = "New harness stress configuration",
     location = "support_variance_stress.R", url = "https://doi.org/10.1257/aer.20160945")
-  for (K in c(4L, 6L, 8L, 10L, 12L, 16L, 20L, 30L, 50L, 100L, 200L))
+  for (K in c(4L, 6L, 8L, 10L, 12L, 16L, 20L, 30L, 50L, 100L, 200L)) {
+    if (K < 16L) {
+      retire(6L) # Three sample sizes and two curves with fewer than eight locations per side.
+      next
+    }
     for (n in c(500L, 2000L, 10000L)) for (curve in c("linear", "ak_spline"))
       extension(paste("support", K, n, curve, sep = "_"), n,
         list(support_size = K, gap = .02, curve = curve, sampling = "balanced"), "support")
-  for (gap in c(.005, .05, .2)) for (p in c(.01, .1, .5))
-    extension(paste("support_gap", gap, p, sep = "_"), 2000L,
-      list(support_size = 10L, gap = gap, p_right = p, curve = "ak_spline"), "support")
-  for (K in c(9L, 10L, 11L)) for (mass in c(.1, .5))
-    extension(paste("support_atom", K, mass, sep = "_"), 2000L,
-      list(support_size = K, gap = .02, cutoff_mass = mass, curve = "ak_spline"), "support")
+  }
+  # The nine gap/imbalance and six cutoff-atom settings had only 9-11 total locations.
+  retire(9L)
+  retire(6L)
   for (ratio in c(1, 10))
     for (variance in c("side_jump", "side_jump_left", "cutoff_spike", "cutoff_dip"))
-      for (K in c(10L, Inf))
-          extension(paste("variance", variance, format(ratio, scientific = FALSE, trim = TRUE), K, sep = "_"), 2000L,
+      for (K in c(10L, Inf)) {
+        if (is.finite(K)) {
+          retire() # The former ten-location variance settings cannot pass.
+          next
+        }
+        extension(paste("variance", variance, format(ratio, scientific = FALSE, trim = TRUE), K, sep = "_"), 2000L,
           list(support_size = K, gap = 0.02, curve = "ak_spline", variance = variance,
                variance_ratio = ratio, hotspot_width = .1), "variance")
+      }
   # Reserve streams for the 32 retired variance-ratio configurations above 10.
-  next_rng_id <- next_rng_id + 32L
-  add("eckles_binomial_ten_locations", "dgp_eckles_binomial", 2000L,
-      list(trials = 9L), suite = "support", origin = "extension",
-      source = "Eckles et al. (2025), extended", location = "K=9 extension of Section 9.1",
-      url = "https://arxiv.org/html/2004.09458",
-      notes = "Ten theoretical locations; realized support can be smaller.")
+  retire(32L)
+  retire() # Former Eckles ten-location extension, also below the strata minimum.
   out <- do.call(rbind, rows); rownames(out) <- NULL
   validate_stress_spec(out)
   out

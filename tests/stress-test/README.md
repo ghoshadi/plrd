@@ -4,6 +4,8 @@ This is an opt-in research harness for the existing `plrd` package. All data are
 generated in R; no datasets, trained models, downloads, or extra generator
 packages are needed. Each DGP function has literature citations immediately
 above its definition. `SPEC` records the source and the parameter choices.
+It contains 504 scenarios that can potentially satisfy PLRD's automatic
+curvature-validation requirement from [PR #37](https://github.com/ghoshadi/plrd/pull/37).
 
 The harness is excluded from package builds and ordinary `R CMD check` runs.
 Sourcing `load.R` defines functions and constructs a dataframe; it does not draw
@@ -19,7 +21,7 @@ source("tests/stress-test/load.R")
 
 # The PLRD paper's exact pure-noise setting and two illustrative comparisons.
 ids <- c("plrd_pure_noise_n500", "cct2014_lee_500",
-         "support_10_500_ak_spline")
+         "support_16_500_ak_spline")
 spec <- SPEC[match(ids, SPEC$scenario_id), , drop = FALSE]
 results <- run_stress(spec, reps = 100, seed = 2026)
 summarize_stress(results)
@@ -64,7 +66,8 @@ mechanism. Failed fits are retained; incomplete scenarios must be rerun.
 
 One file covers each mathematical family, rather than copying a generator for
 every paper that reused it. Full author/title/source citations and coefficient
-caveats are in the comments above the functions.
+caveats are in the comments above the functions. Generators remain reusable for
+custom settings beyond the narrower set of scenarios included in `SPEC`.
 
 | File | Functions and designs |
 | --- | --- |
@@ -107,6 +110,15 @@ against their RD targets without an extraneous outcome jump at the cutoff.
   rows and give newly added scenarios unused integers.
   Gaps reserve streams from removed scenarios so retained designs replay unchanged.
 
+The default PLRD adapter uses automatic curvature validation. This requires at
+least eight running-variable strata on each side, each containing at least ten
+observations. The catalogue omits 193 scenarios that cannot meet this requirement
+because their sample size or support is too small. The
+[exclusion inventory](spec-pr37-exclusions.md) lists every removed scenario and
+its original RNG ID. Retained scenarios preserve their parameters and RNG IDs.
+A retained design can still fail in an unlucky replication; the executor keeps
+that failure rather than redrawing data or bypassing PLRD's check.
+
 `literature` identifies source equations and settings, not a claim to recreate
 the paper's complete estimator comparison. Some papers reuse identical shapes;
 those rows must not be interpreted as independent evidence about design breadth.
@@ -136,14 +148,18 @@ literature_spec <- SPEC[SPEC$origin == "literature" &
                         SPEC$validity == "standard", , drop = FALSE]
 ```
 
-New support scenarios use 4, 6, 8, **10**, 12, 16, 20, 30, 50, 100, or 200
-total population locations, crossing sample size with linear and spline means.
-Additional slices vary the nearest-cutoff gap, side probabilities, and exact
-cutoff atoms. Balanced sampling rounds expected cell counts; rare locations can
-still be empty. The returned sample diagnostics always measure realized support.
+SPEC's support scenarios use **16**, 20, 30, 50, 100, or 200 total population
+locations, crossing sample size with linear and spline means. The ten-location
+gap sweeps and the 9--11-location cutoff-atom sweeps are omitted because they
+cannot provide eight strata on each side. The generator still accepts these
+and other custom settings. Balanced sampling rounds expected cell counts;
+rare locations can still be empty. The returned sample diagnostics always
+measure realized support.
 
-SPEC's variance sweeps use population-normalized side jumps in both directions,
-cutoff spikes, and cutoff dips, with max/min variance ratios of 1 and 10.
+SPEC's variance sweeps use continuous running-variable support and
+population-normalized side jumps in both directions, cutoff spikes, and cutoff
+dips, with max/min variance ratios of 1 and 10. Their ten-location counterparts
+are omitted because they cannot pass automatic curvature validation.
 The extension generator accepts any finite variance ratio at least 1.
 Normalization uses the known population distribution rather than the realized
 sample, keeping average noise variance fixed. Degenerate choices with no mass
@@ -153,8 +169,9 @@ the generator reports the population variance and actual conditional variances.
 Discrete-support targets are defined by the DGP's specified underlying response
 functions at the cutoff. Sparse fixed support can leave the target only partially
 identified under smoothness restrictions. This is distinct from fitting errors.
-Ten locations are not a universal failure threshold: compare means, gaps, masses,
-sample sizes and realized support before deriving a package safeguard.
+At least eight distinct locations per side are necessary for automatic curvature
+validation; sufficient observations within strata are also needed. Custom
+generators can still explore sparser settings, whose PLRD failures remain visible.
 
 No DGP jitters cutoff atoms. PLRD preserves their exact coordinates and assigns
 observations at the cutoff to the treated group. Internal

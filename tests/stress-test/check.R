@@ -17,6 +17,8 @@ assert(all(vapply(SPEC$args, is.list, TRUE)), "SPEC parameters are not lists.")
 assert(identical(names(METHODS), c("plrd", "llr")), "Unexpected default estimator.")
 assert(all(SPEC$validity %in% c("standard", "dependence")),
        "Cutoff identification violations must be excluded from coverage benchmarks.")
+assert(all(SPEC$n >= 160L),
+       "SPEC cannot supply PR #37's eight strata of ten observations on each side.")
 
 # Exact reproduction of the PLRD repository's original pure-noise draw sequence.
 set.seed(17); expected_x <- runif(500, -1, 1); expected_y <- rnorm(500)
@@ -45,6 +47,15 @@ for (i in seq_len(nrow(SPEC))) {
   assert(length(d$X) == length(d$Y) && all(is.finite(d$Y)) && is.finite(d$tau),
          paste("Invalid generated sample:", SPEC$scenario_id[i]))
   assert(identical(d$W, as.integer(d$X >= d$threshold)), "Non-sharp assignment.")
+  # Use the population support, not one draw's realized cells: chance failures
+  # remain part of the stress test, while structurally impossible designs do not.
+  support <- d$metadata[["population_support"]]
+  if (is.null(support)) support <- d$metadata[["support"]]
+  if (!is.null(support)) {
+    assert(length(unique(support[support < d$threshold])) >= 8L &&
+             length(unique(support[support >= d$threshold])) >= 8L,
+           paste("Population support cannot supply eight strata per side:", SPEC$scenario_id[i]))
+  }
   if (SPEC$generator[i] == "dgp_clustered") {
     assert(length(d$cluster) == length(d$X) && !anyNA(d$cluster),
            paste("Cluster labels missing or misaligned:", SPEC$scenario_id[i]))
