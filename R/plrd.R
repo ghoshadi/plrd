@@ -25,11 +25,34 @@
 #' @param seed Random seed for the sample splits. Applied through `withr::with_seed()` so that the user's random number state is left unchanged.
 #' @param use.homoskedastic.variance Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroskedastic standard errors).
 #' @param verbose Whether the optimizer should print progress information.
+#' @param clusters Optional vector of cluster labels, aligned with Y and X. With
+#' clusters, leave use.homoskedastic.variance = FALSE. Default is NULL
+#' (independent observations).
+#' @param rho Working within-cluster correlation for choosing weights, a number
+#' in [0, 1). Default is 0.5; ignored when clusters is NULL.
+#' @details
+#' With clusters, cross-fitting keeps whole clusters together. Weights use the
+#' working covariance sigma.sq * ((1 - rho) * I + rho * Z * t(Z)), where Z is the
+#' cluster membership matrix. The reported sampling standard error instead uses
+#' the cluster sandwich based on signed, unadjusted regression residual scores
+#' (CR0), so rho is a tuning parameter rather than an inference assumption.
+#' This is inference for many independent clusters; no few-cluster adjustment
+#' is made. At least two clusters must remain after max.window filtering, and
+#' each sampled fold must have at least three distinct X values on each side.
+#' Automatic curvature tests and cubic-pilot uncertainty use cluster-robust
+#' covariance estimates when clusters are supplied. If a joint test lacks
+#' independent cluster variation, supply diff.curvatures explicitly.
+#' sigma.sq is a working
+#' marginal noise scale. Weight plots display bin-average weights;
+#' individual observation weights are available in gamma.
 #' @return A trained plrd object containing the PLRD estimator, half width of confidence interval and other auxiliary objects such as MSE-optimal weights, worst-case bias, Lipschitz constant, etc.
 #'
 #' @references Ghosh, A., Imbens, G., & Wager, S. (2025).
 #' PLRD: Partially Linear Regression Discontinuity Inference.
 #' arXiv preprint arXiv:2503.09907.
+#'
+#' Noack, C., Olma, T., & Rothe, C. (2026). Inference in Regression
+#' Discontinuity Designs with Clustered Data. arXiv preprint arXiv:2603.18870.
 #'
 #' @examples
 #' \donttest{
@@ -58,8 +81,19 @@ plrd <- function (Y, X, threshold, W = NULL,
                   spline.df = NULL,
                   seed = 42,
                   use.homoskedastic.variance = FALSE,
-                  verbose = FALSE)
+                  verbose = FALSE,
+                  clusters = NULL,
+                  rho = 0.5)
   {
+  if (!is.null(clusters)) {
+    if (!is.atomic(clusters) || !is.null(dim(clusters)) ||
+        length(clusters) != length(Y) || anyNA(clusters))
+      stop("'clusters' must be a vector without missing values, aligned with Y.")
+    if (length(rho) != 1L || !is.numeric(rho) || !is.finite(rho) || rho < 0 || rho >= 1)
+      stop("'rho' must be a finite number in [0, 1).")
+    if (use.homoskedastic.variance)
+      stop("'use.homoskedastic.variance' must be FALSE with clusters.")
+  }
   # Input checks:
   X = as.vector(X); Y = as.vector(Y)
   if(length(X)!=length(Y)){
@@ -89,16 +123,17 @@ plrd <- function (Y, X, threshold, W = NULL,
   if(is.null(max.window)){
     max.window = max(abs(X - threshold))
   }
-  X.orig = X; Y.orig = Y
+  X.orig = X; Y.orig = Y; clusters.orig = clusters
   eff.indices = which(abs(X - threshold) <= max.window)
   X = X[eff.indices]; Y = Y[eff.indices]; W = W[eff.indices]
+  clusters = clusters[eff.indices]
 
   # Determining whether different curvatures should be used before and after the threshold
   Xc = X - threshold
   df = data.frame(Y = Y, Xc = Xc, W = W)
   separate.cubics = isTRUE(diff.curvatures)
   if(is.null(diff.curvatures)){
-      pretest = pretest_for_diff_curv(Y, Xc, signif.curvature, num.bucket)
+      pretest = pretest_for_diff_curv(Y, Xc, signif.curvature, num.bucket, clusters)
       diff.curvatures = pretest$diff.curvatures; separate.cubics = pretest$separate.cubics
   }
 
@@ -107,6 +142,9 @@ plrd <- function (Y, X, threshold, W = NULL,
   if(!is.null(bin.width)) bin.width = bin.width/max.window
   if(is.null(dim(X.scaled))) X.scaled = matrix(X.scaled, ncol = 1)
   n = length(Y)
+  cluster.id = if (is.null(clusters)) seq_len(n) else match(clusters, unique(clusters))
+  num.clusters = max(cluster.id)
+  if (!is.null(clusters) && num.clusters < 2L) stop("At least two clusters must remain in max.window.")
 
   # cross-fitting setup
   withr::with_seed(seed = seed,
@@ -114,13 +152,13 @@ plrd <- function (Y, X, threshold, W = NULL,
                      # The following loop guards against unfortunate sample splits where B.fold1 and B.fold2 are vastly different
                      B.ratio = Inf; trial = 0; max.trial = 300
                      while((B.ratio > 1.05)&(trial < max.trial)){
-                       folds.new <- sample(rep(1:2, length.out = n))
+                       folds.new <- sample(rep(1:2, length.out = num.clusters))[cluster.id]
                        fold2.idx <- which(folds.new == 1)
                        fold1.idx <- which(folds.new != 1)
                        # Estimating Lipschitz.constant (the Lipschitz constant for second derivative)
                        # B.fold1 and B.fold2 are to be used for fold1.idx and fold2.idx, respectively
-                       B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, separate.cubics)
-                       B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, separate.cubics)
+                       B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, separate.cubics, clusters = clusters[fold1.idx])
+                       B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, separate.cubics, clusters = clusters[fold2.idx])
                        if(B.ratio > max(B.fold1 / B.fold2, B.fold2 / B.fold1)){
                          folds = folds.new
                          B.ratio = max(B.fold1 / B.fold2, B.fold2 / B.fold1)
@@ -129,8 +167,8 @@ plrd <- function (Y, X, threshold, W = NULL,
                      }
                      fold2.idx <- which(folds == 1)
                      fold1.idx <- which(folds != 1)
-                     B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, separate.cubics)
-                     B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, separate.cubics)
+                     B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, separate.cubics, clusters = clusters[fold1.idx])
+                     B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, separate.cubics, clusters = clusters[fold2.idx])
                      if(trial==max.trial){
                        message("The estimated Lipschitz constants for curvatures differ vastly across the sample splits, even after trying 300 different sample splits. We are proceeding with a more conservative estimate: taking the maximum across sample splits.")
                        B.conservative = max(B.fold1, B.fold2)
@@ -138,11 +176,17 @@ plrd <- function (Y, X, threshold, W = NULL,
                      }
                    } else {
                      B.fold1 = B.fold2 = Lipschitz.constant * (max.window^3) / scale.Y
-                     folds <- sample(rep(1:2, length.out = n))
+                     folds <- sample(rep(1:2, length.out = num.clusters))[cluster.id]
                      fold2.idx <- which(folds == 1)
                      fold1.idx <- which(folds != 1)
                    }
   )
+  if (!is.null(clusters)) {
+    for (idx in list(fold1.idx, fold2.idx)) {
+      support = vapply(0:1, function(w) length(unique(X[idx][W[idx] == w])), integer(1))
+      if (any(support < 3L)) stop("Each fold needs three distinct X values on each side; try another seed or max.window.")
+    }
+  }
   if(verbose) message("Estimated Lipschitz constant for curvature for cross-fitting folds:",
                           round(B.fold1*scale.Y/(max.window^3),3),
                           round(B.fold2*scale.Y/(max.window^3),3)) # Adjusted for scaling
@@ -176,7 +220,7 @@ plrd <- function (Y, X, threshold, W = NULL,
                          use.spline = use.spline,
                          spline.df = spline.df,
                          use.homoskedastic.variance = use.homoskedastic.variance,
-                         verbose = verbose)
+                         verbose = verbose, clusters = clusters[fold1.idx], rho = rho)
 
   out_test = plrd.optim(Y = Y.scaled[fold2.idx],
                         X = X.scaled[fold2.idx],
@@ -190,7 +234,7 @@ plrd <- function (Y, X, threshold, W = NULL,
                         use.spline = use.spline,
                         spline.df = spline.df,
                         use.homoskedastic.variance = use.homoskedastic.variance,
-                        verbose = verbose)
+                        verbose = verbose, clusters = clusters[fold2.idx], rho = rho)
 
   tau.hat = (out_train$tau.hat + out_test$tau.hat)/2 * scale.Y
   max.bias = (out_train$max.bias + out_test$max.bias)/2 * scale.Y
@@ -207,6 +251,10 @@ plrd <- function (Y, X, threshold, W = NULL,
     self.influence = stats::lm.influence(Y.fit)$hat
     Y.resid.sq = (regr.df$Y - stats::predict(Y.fit))^2
     se.hat.tau = sqrt(sum(Y.resid.sq * regr.df$gamma.sq/(1 - self.influence)^2)) * scale.Y
+    if (!is.null(clusters)) {
+      score = gamma[gamma^2 != 0] * stats::residuals(Y.fit)
+      se.hat.tau = sqrt(sum(rowsum(score, clusters[gamma^2 != 0])^2)) * scale.Y
+    }
   }
 
   tau.plusminus = get.plusminus(max.bias, se.hat.tau, alpha)
@@ -245,6 +293,10 @@ plrd <- function (Y, X, threshold, W = NULL,
              W = as.integer(X.orig>=threshold),
              diff.curvatures = diff.curvatures
   )
+  if (!is.null(clusters.orig)) {
+    ret$clusters = clusters.orig
+    ret$rho = rho
+  }
   class(ret) = "plrd"
   return(ret)
 }
@@ -267,6 +319,8 @@ plrd <- function (Y, X, threshold, W = NULL,
 #' @param spline.df Number of degrees of freedom (per running variable) used for spline computation.
 #' @param use.homoskedastic.variance Whether confidence intervals should be built assuming homoskedasticity.
 #' @param verbose whether the optimizer should print progress information
+#' @param clusters Optional cluster labels for this fold.
+#' @param rho Working within-cluster correlation.
 #'
 #' @return Parts of the desired plrd object for the specific sample split
 #'
@@ -282,7 +336,7 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
                         use.spline = TRUE,
                         spline.df = NULL,
                         use.homoskedastic.variance = FALSE,
-                        verbose = FALSE) {
+                        verbose = FALSE, clusters = NULL, rho = 0.5) {
   if(is.null(W)){
     W = as.numeric(X >= threshold)
   }
@@ -294,7 +348,7 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
   }
 
   if(is.null(Lipschitz.constant)){
-    Lipschitz.constant = get.Lipschitz.constant(Y, X, threshold)
+    Lipschitz.constant = get.Lipschitz.constant(Y, X, threshold, clusters = clusters)
   }
 
   # Binning X to num.bucket many bins
@@ -354,6 +408,19 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
                     1/2,
                     rep(0, num.lambda - 1 + num.df))
 
+  Dmat = Matrix::Diagonal(num.params, Dmat.diagonal + 1e-6)
+  if (!is.null(clusters)) {
+    K = num.realized.0 + num.realized.1
+    M = cbind(Matrix::Diagonal(x = 1 - W) %*% Matrix::t(bucket.map[realized.idx.0, , drop = FALSE]),
+              Matrix::Diagonal(x = W) %*% Matrix::t(bucket.map[realized.idx.1, , drop = FALSE]))
+    Z = Matrix::sparseMatrix(i = seq_along(clusters), j = match(clusters, unique(clusters)), x = 1)
+    shrink = rho / (1 - rho + rho * Matrix::colSums(Z))
+    PM = (M - Z %*% (Matrix::Diagonal(x = shrink) %*% Matrix::crossprod(Z, M))) /
+         (sigma.sq * (1 - rho))
+    Dmat = Matrix::bdiag(Matrix::crossprod(M, PM)/2,
+                        Matrix::Diagonal(x = Dmat.diagonal[-seq_len(K)])) + Matrix::Diagonal(num.params, 1e-6)
+  }
+
   dvec = c(rep(0, num.realized.0 + num.realized.1 + 1), 1, -1, rep(0, num.lambda - 3 + num.df))
 
   # Constraint matrix
@@ -398,7 +465,7 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
     print(paste0("Running quadprog with problem of size: ", dim(Amat)[1], " x ", dim(Amat)[2], "..."))
   }
   # Solve quadratic programming problem
-  soln = quadprog::solve.QP(Matrix::Diagonal(num.params, Dmat.diagonal + 1e-6),
+  soln = quadprog::solve.QP(Dmat,
                             -dvec, Matrix::t(Amat), bvec, meq = meq)
 
   gamma.0[realized.idx.0] = -soln$solution[1:num.realized.0]/sigma.sq/2
@@ -409,8 +476,15 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
   gamma = rep(0, length(W))
   gamma[W == 0] = as.numeric(Matrix::t(bucket.map[, which(W == 0)]) %*% gamma.0)
   gamma[W == 1] = as.numeric(Matrix::t(bucket.map[, which(W == 1)]) %*% gamma.1)
+  if (!is.null(clusters)) gamma = -as.numeric(PM %*% soln$solution[seq_len(K)])/2
   gamma[W == 0] = -gamma[W == 0]/sum(gamma[W == 0])
   gamma[W == 1] = gamma[W == 1]/sum(gamma[W == 1])
+
+  if (!is.null(clusters)) {
+    cell.means = as.numeric(Matrix::crossprod(M, gamma))/Matrix::colSums(M)
+    gamma.0[realized.idx.0] = cell.means[seq_len(num.realized.0)]
+    gamma.1[realized.idx.1] = cell.means[num.realized.0 + seq_len(num.realized.1)]
+  }
 
   # Calculating max.bias and other statistics
   max.bias = Lipschitz.constant * t.hat

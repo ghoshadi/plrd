@@ -1,3 +1,39 @@
+# OLS cluster sandwich, shared by the curvature tests and cubic pilots.
+cluster_vcov <- function(X, r, clusters, bread = chol2inv(qr.R(qr(X)))) {
+  if(length(unique(clusters)) < 2L)
+    stop("Clustered calibration requires at least two clusters in each regression; ",
+         "supply Lipschitz.constant and diff.curvatures explicitly.", call. = FALSE)
+  scores = rowsum(X * as.numeric(r), clusters, reorder = FALSE)
+  crossprod(scores %*% bread)
+}
+
+cubic_coefficient <- function(fit, clusters = NULL) {
+  if(!is.null(clusters) && fit$rank < length(stats::coef(fit)))
+    stop("Insufficient running-variable support for a clustered cubic fit; ",
+         "change seed/max.window or supply Lipschitz.constant and diff.curvatures.", call. = FALSE)
+  s = summary(fit)$coeff["I(xc^3)", 1:2]
+  if(!is.null(clusters)) {
+    X = stats::model.matrix(fit)
+    j = match("I(xc^3)", colnames(X))
+    s[2] = sqrt(cluster_vcov(X, stats::residuals(fit), clusters)[j, j])
+  }
+  s
+}
+
+curvature_wald_pvalue <- function(b, V, test, clusters = NULL) {
+  if(is.null(clusters))
+    return(stats::pchisq(drop(crossprod(b[test], solve(V[test, test], b[test]))), length(test), lower.tail = FALSE))
+  V = V[test, test, drop = FALSE]
+  d = diag(V)
+  message = "Insufficient independent cluster variation for the curvature Wald test; set diff.curvatures explicitly."
+  if(length(test) >= length(unique(clusters)) || any(!is.finite(d) | d <= 0))
+    stop(message, call. = FALSE)
+  d = sqrt(d)
+  z = b[test]/d
+  solved = tryCatch(solve(V/outer(d, d), z), error = function(e) stop(message, call. = FALSE))
+  stats::pchisq(drop(crossprod(z, solved)), length(test), lower.tail = FALSE)
+}
+
 #' Bias-adjusted Gaussian confidence intervals.
 #'
 #' @param max.bias Worst-case bias of estimate.
@@ -26,12 +62,12 @@ get.plusminus = function(max.bias, sampling.se, alpha = 0.95) {
 #' @keywords internal
 #' @noRd
 get.Lipschitz.constant <- function(y, x, threshold,
-                                   diff.curvatures = FALSE, alpha.B = 0.05){
+                                   diff.curvatures = FALSE, alpha.B = 0.05, clusters = NULL){
   xc = x - threshold; w = xc >= 0
   df = data.frame(y=y, xc=xc, w=w)
   if(!diff.curvatures){
     cubic_reg <- stats::lm(y ~ w * xc + I(xc^2) + I(xc^3), data = df)
-    s <- as.vector(summary(cubic_reg)$coeff["I(xc^3)", ])
+    s <- cubic_coefficient(cubic_reg, clusters)
     B <- 6 * max(abs(s[1] + stats::qnorm(alpha.B/2) * s[2]),
                  abs(s[1] - stats::qnorm(alpha.B/2) * s[2]))
   } else {
@@ -39,8 +75,8 @@ get.Lipschitz.constant <- function(y, x, threshold,
                             data = df, subset = (xc<0))
     cubic_right <- stats::lm(y ~ (xc + I(xc^2) + I(xc^3)),
                              data = df, subset = (xc>=0))
-    s1 <- as.vector(summary(cubic_left)$coeff["I(xc^3)", ])
-    s2 <- as.vector(summary(cubic_right)$coeff["I(xc^3)", ])
+    s1 <- cubic_coefficient(cubic_left, clusters[xc < 0])
+    s2 <- cubic_coefficient(cubic_right, clusters[xc >= 0])
     B1 <- 6 * max(abs(s1[1] + stats::qnorm(alpha.B/2) * s1[2]),
                   abs(s1[1] - stats::qnorm(alpha.B/2) * s1[2]))
     B2 <- 6 * max(abs(s2[1] + stats::qnorm(alpha.B/2) * s2[2]),
@@ -51,10 +87,10 @@ get.Lipschitz.constant <- function(y, x, threshold,
   max(B, eps)
 }
 
-# Pre-test for diff.curvatures. An HC3 Wald test compares separate cubics on the two sides with a common
+# Pre-test for diff.curvatures. An HC3 (or clustered) Wald test compares separate cubics on the two sides with a common
 # quadratic and cubic term. A goodness-of-fit check of the separate cubics decides whether the Wald test is used;
 # when the check rejects, bias_aware_pretest decides instead.
-pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket){
+pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket, clusters = NULL){
   W = as.numeric(xc >= 0)
 
   # bins on each side: the distinct values of xc, or up to 50 quantile bins
@@ -96,9 +132,10 @@ pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket){
   r = qr.resid(fit, y)
   h = rowSums(qr.Q(fit)^2)
   bread = chol2inv(qr.R(fit))
-  V = bread %*% crossprod(X * ifelse(1 - h > 1e-8, r/pmax(1 - h, 1e-8), 0)) %*% bread
+  V = if(is.null(clusters)) bread %*% crossprod(X * ifelse(1 - h > 1e-8, r/pmax(1 - h, 1e-8), 0)) %*% bread else
+    cluster_vcov(X, r, clusters, bread)
   k = c(6, 8)
-  wald.pvalue = stats::pchisq(drop(crossprod(b[k], solve(V[k, k], b[k]))), 2, lower.tail = FALSE)
+  wald.pvalue = curvature_wald_pvalue(b, V, k, clusters)
   cubic.differs = isTRUE(wald.pvalue <= signif.curvature)
 
   # goodness-of-fit check: separate cubics plus bin indicators, on the validated bins;
@@ -119,23 +156,24 @@ pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket){
     r = qr.resid(fit, y[keep])
     h = rowSums(qr.Q(fit)^2)
     bread = chol2inv(qr.R(fit))
-    V = bread %*% crossprod(M * ifelse(1 - h > 1e-8, r/pmax(1 - h, 1e-8), 0)) %*% bread
-    pvalue = stats::pchisq(drop(crossprod(b[test], solve(V[test, test], b[test]))), length(test), lower.tail = FALSE)
+    V = if(is.null(clusters)) bread %*% crossprod(M * ifelse(1 - h > 1e-8, r/pmax(1 - h, 1e-8), 0)) %*% bread else
+      cluster_vcov(M, r, clusters[keep], bread)
+    pvalue = curvature_wald_pvalue(b, V, test, clusters[keep])
   }
 
-  diff.curvatures = if(pvalue > signif.curvature) cubic.differs else bias_aware_pretest(y, xc, signif.curvature, num.bucket)
+  diff.curvatures = if(pvalue > signif.curvature) cubic.differs else bias_aware_pretest(y, xc, signif.curvature, num.bucket, clusters)
   list(diff.curvatures = diff.curvatures, separate.cubics = diff.curvatures || cubic.differs)
 }
 
 # Bias-aware test that the second derivatives on the two sides of the threshold are equal. The weights
 # estimate their difference with the smallest worst-case MSE when the third derivative on each side is
 # bounded as in get.Lipschitz.constant; returns TRUE when the test rejects at the given level.
-bias_aware_pretest <- function(y, xc, level, num.bucket){
+bias_aware_pretest <- function(y, xc, level, num.bucket, clusters = NULL){
   # third-derivative bound on each side and residual variance, from separate cubic fits
   w = xc >= 0
   left = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = !w)
   right = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = w)
-  s = sapply(list(left, right), function(fit) summary(fit)$coeff["I(xc^3)", 1:2])
+  s = cbind(cubic_coefficient(left, clusters[!w]), cubic_coefficient(right, clusters[w]))
   B.side = pmax(6 * pmax(abs(s[1, ] + stats::qnorm(0.05/2) * s[2, ]), abs(s[1, ] - stats::qnorm(0.05/2) * s[2, ])),
                 stats::sd(y)/(100*(stats::sd(xc)^3)))
   B = max(B.side)
@@ -290,11 +328,12 @@ bias_aware_pretest <- function(y, xc, level, num.bucket){
     stop("The optimizer did not satisfy the moment constraints.")
   }
 
-  # estimate on the original scale, its HC3 standard error, and the bias-aware test
+  # estimate on the original scale, its HC3 (or clustered) standard error, and the bias-aware test
   a = best$gamma/scale^2
   nz = a != 0
   quad.fit = stats::lm(y ~ w * (xc + I(xc^2)), weights = a^2, subset = nz)
-  se = sqrt(sum(a[nz]^2 * stats::residuals(quad.fit)^2/(1 - stats::hatvalues(quad.fit))^2))
+  se = if(is.null(clusters)) sqrt(sum(a[nz]^2 * stats::residuals(quad.fit)^2/(1 - stats::hatvalues(quad.fit))^2)) else
+    sqrt(sum(rowsum(a[nz] * stats::residuals(quad.fit), clusters[nz])^2))
   abs(sum(a * y)) > get.plusminus(B * scale * best$bias.norm, se, 1 - level)
 }
 

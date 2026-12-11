@@ -21,7 +21,9 @@ plrd(
   spline.df = NULL,
   seed = 42,
   use.homoskedastic.variance = FALSE,
-  verbose = FALSE
+  verbose = FALSE,
+  clusters = NULL,
+  rho = 0.5
 )
 }
 \arguments{
@@ -63,6 +65,13 @@ improving computational performance.}
 \item{use.homoskedastic.variance}{Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroskedastic standard errors).}
 
 \item{verbose}{Whether the optimizer should print progress information.}
+
+\item{clusters}{Optional vector of cluster labels, aligned with Y and X. With
+clusters, leave use.homoskedastic.variance = FALSE. Default is NULL
+(independent observations).}
+
+\item{rho}{Working within-cluster correlation for choosing weights, a number
+in [0, 1). Default is 0.5; ignored when clusters is NULL.}
 }
 \value{
 A trained plrd object containing the PLRD estimator, half width of confidence interval and other auxiliary objects such as MSE-optimal weights, worst-case bias, Lipschitz constant, etc.
@@ -70,6 +79,22 @@ A trained plrd object containing the PLRD estimator, half width of confidence in
 \description{
 Optimized estimation and bias-aware inference for treatment effects identified by regression discontinuities
 under a partially linear model as proposed by Ghosh, Imbens and Wager (2025).
+}
+\details{
+With clusters, cross-fitting keeps whole clusters together. Weights use the
+working covariance sigma.sq * ((1 - rho) * I + rho * Z * t(Z)), where Z is the
+cluster membership matrix. The reported sampling standard error instead uses
+the cluster sandwich based on signed, unadjusted regression residual scores
+(CR0), so rho is a tuning parameter rather than an inference assumption.
+This is inference for many independent clusters; no few-cluster adjustment
+is made. At least two clusters must remain after max.window filtering, and
+each sampled fold must have at least three distinct X values on each side.
+Automatic curvature tests and cubic-pilot uncertainty use cluster-robust
+covariance estimates when clusters are supplied. If a joint test lacks
+independent cluster variation, supply diff.curvatures explicitly.
+sigma.sq is a working
+marginal noise scale. Weight plots display bin-average weights;
+individual observation weights are available in gamma.
 }
 \examples{
 \donttest{
@@ -89,4 +114,7 @@ plot(out)
 Ghosh, A., Imbens, G., & Wager, S. (2025).
 PLRD: Partially Linear Regression Discontinuity Inference.
 arXiv preprint arXiv:2503.09907.
+
+Noack, C., Olma, T., & Rothe, C. (2026). Inference in Regression
+Discontinuity Designs with Clustered Data. arXiv preprint arXiv:2603.18870.
 }
