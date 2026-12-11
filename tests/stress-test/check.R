@@ -15,6 +15,8 @@ assert(!anyDuplicated(SPEC$scenario_id), "Duplicated scenario ids.")
 assert(any(SPEC$scenario_id == "plrd_pure_noise_n500"), "PLRD pure-noise profile missing.")
 assert(all(vapply(SPEC$args, is.list, TRUE)), "SPEC parameters are not lists.")
 assert(identical(names(METHODS), c("plrd", "llr")), "Unexpected default estimator.")
+assert(all(SPEC$validity %in% c("standard", "dependence")),
+       "Cutoff identification violations must be excluded from coverage benchmarks.")
 
 # Exact reproduction of the PLRD repository's original pure-noise draw sequence.
 set.seed(17); expected_x <- runif(500, -1, 1); expected_y <- rnorm(500)
@@ -28,6 +30,9 @@ for (p in names(truth))
          paste("Incorrect exact polynomial target:", p))
 assert(abs(dgp_ccft(20)$tau - .0494) < 1e-12, "CCFT cutoff covariate mean omitted.")
 assert(abs(dgp_kreiss_rothe(20)$tau - .02) < 1e-12, "KR covariate truth incorrect.")
+balanced <- dgp_froelich_huber(20)
+assert(balanced$tau == balanced$metadata$observed_jump,
+       "Froelich-Huber target differs from the unadjusted RD jump.")
 for (sd in c(0, .01, 1, 10))
   assert(all(is.finite(dgp_kreiss_rothe(20, noise_sd = sd)$Y)),
          "Scaling KR noise made the joint covariance invalid.")

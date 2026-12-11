@@ -4,13 +4,15 @@
 # that this harness reproduces a paper's estimator choices or published results.
 make_stress_spec <- function() {
   rows <- list()
+  next_rng_id <- 0L
   add <- function(id, generator, n, args = list(), suite = "literature",
                   origin = "literature", source, location, url,
                   paper_reps = NA_integer_, validity = "standard", notes = "") {
+    next_rng_id <<- next_rng_id + 1L
     row <- data.frame(scenario_id = id, generator = generator, n = as.integer(n),
       suite = suite, origin = origin, source = source, source_location = location,
       source_url = url, paper_reps = as.integer(paper_reps), validity = validity,
-      notes = notes, rng_id = length(rows) + 1L, stringsAsFactors = FALSE)
+      notes = notes, rng_id = next_rng_id, stringsAsFactors = FALSE)
     row$args <- I(list(args))
     rows[[length(rows) + 1L]] <<- row
   }
@@ -151,11 +153,13 @@ make_stress_spec <- function() {
            noise_sd = 1, covariate_sd = 1, rho = .269, curve_version = "ma2024"),
       source = "Ma and Yu (2024 WP version)", location = "Section 7, 1/3/5 covariates",
       url = "https://arxiv.org/abs/2008.09263", paper_reps = 5000L)
-  for (alpha in c(0, .2)) for (n in c(1000L, 4000L))
-    add(paste("froelich_huber2019", alpha, n, sep = "_"), "dgp_froelich_huber", n,
-      list(alpha = alpha), source = "Froelich and Huber (2019)", location = "Section 4, sharp branch",
+  for (n in c(1000L, 4000L))
+    add(paste("froelich_huber2019", 0, n, sep = "_"), "dgp_froelich_huber", n,
+      source = "Froelich and Huber (2019)", location = "Section 4, balanced sharp branch (alpha=0)",
       url = "https://doi.org/10.1080/07350015.2017.1421544", paper_reps = 1000L,
-      validity = if (alpha == 0) "standard" else "identification_violation")
+      notes = "Only balanced covariates; discontinuous-covariate settings are excluded.")
+  # Reserve retired discontinuous-covariate streams so retained scenarios replay.
+  next_rng_id <- next_rng_id + 2L
   for (n in c(500L, 2000L)) add(paste0("cgs2023_n", n), "dgp_cgs", n,
     source = "Chib, Greenberg and Simoni (2023)", location = "Section 6.1, Table 9",
     url = "https://siddharthachib.org/papers/cgsrdd2021.pdf", paper_reps = 1000L)
@@ -166,11 +170,8 @@ make_stress_spec <- function() {
         source = "Bartalotti and Brummet (2015/2017)", location = "Section 4 and Appendix B",
         url = "https://www.census.gov/content/dam/Census/library/working-papers/2015/adrm/carra-wp-2015-06.pdf",
         validity = if (icc == 0) "standard" else "dependence")
-  for (L in c(0, 10, 20, 30, 40)) add(paste0("noack_rothe2026_L", L), "dgp_donut", 1000L,
-    list(contamination = L), source = "Noack and Rothe (2023/2026 WP)", location = "Appendix D",
-    url = "https://arxiv.org/abs/2308.14464", paper_reps = 10000L,
-    validity = if (L == 0) "standard" else "identification_violation",
-    notes = "Target is hypothetical uncontaminated jump; raw sample returned, no estimator trimming.")
+  # Reserve the five retired donut-family RNG streams as well.
+  next_rng_id <- next_rng_id + 5L
 
   extension <- function(id, n, args, suite) add(id, "dgp_support_variance", n,
     args, suite = suite, origin = "extension", source = "New harness stress configuration",

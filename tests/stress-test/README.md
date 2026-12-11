@@ -76,10 +76,9 @@ caveats are in the comments above the functions.
 | `isotonic.R` | `dgp_isotonic()`: Babii-Kumar's eight beta-score/mean configurations, with homoskedastic and heteroskedastic errors. |
 | `heavy_tails.R` | `dgp_sales_hansen()` and `dgp_sales_hansen_shapes()`: normal/t3 errors, heterogeneous effects, linear/antisymmetric/sine curves. Sample versus population standardization is explicit. |
 | `ccft_covariates.R` | `dgp_ccft()`: CCFT, Arai-Otsu-Seo and Ma-Yu variants. `dgp_kreiss_rothe()`: its distinct joint Gaussian covariate/error system. |
-| `froelich_huber.R` | `dgp_froelich_huber()`: sharp design with quadratic covariates, balanced or deliberately discontinuous. |
+| `froelich_huber.R` | `dgp_froelich_huber()`: balanced sharp design with quadratic covariate effects. |
 | `chib_greenberg_simoni.R` | `dgp_cgs()`: nonlinear scalar covariate, normal-mixture errors and unequal side scales. |
 | `clustered.R` | `dgp_clustered()`: shared cluster scores and random-effects errors, five mean profiles, and a cluster ID for every observation (including ICC-zero controls). |
-| `donut.R` | `dgp_donut()`: hypothetical smooth outcome plus local contamination, optional trimming. |
 | `support_variance_stress.R` | `dgp_support_variance()`: new support, cutoff-gap, mass-imbalance, cutoff-atom, and extreme-variance extensions. |
 
 The original BART/CATE calibration exercises, subgroup-pooling studies,
@@ -87,6 +86,9 @@ multi-score treatment-feedback studies, empirical resampling, WGAN designs,
 and fuzzy designs are outside this initial sharp, scalar-target catalogue.
 Ma-Sasaki-Yu's quantile/kink study is cited on the common covariate engine;
 there is no separate claim to reproduce those estimands here.
+Cutoff-contamination designs are excluded, including the entire donut family
+and Frölich-Huber's discontinuous-covariate settings. The methods are evaluated
+against their RD targets without an extraneous outcome jump at the cutoff.
 
 ## SPEC and provenance
 
@@ -100,9 +102,10 @@ there is no separate claim to reproduce those estimands here.
 - `source`, `source_url`, `source_location`, `notes`: provenance and caveats.
 - `paper_reps`: the original replication count when verified. `run_stress(reps=)`
   controls the actual run; missing historical counts are left as `NA`.
-- `validity`: `standard`, `dependence`, or `identification_violation`.
+- `validity`: `standard` or `dependence`.
 - `rng_id`: catalogue RNG-stream integer. Preserve it when filtering/reordering
   rows and give newly added scenarios unused integers.
+  Gaps reserve streams from removed scenarios so retained designs replay unchanged.
 
 `literature` identifies source equations and settings, not a claim to recreate
 the paper's complete estimator comparison. Some papers reuse identical shapes;
@@ -219,10 +222,8 @@ Valid unbounded intervals count as returned intervals; malformed results remain
 visible as failures. Warnings alone do not discard a fit. Small pilot runs are
 not evidence of nominal coverage.
 
-Dependence and identification-violation scenarios are separately labeled. For
-Frölich-Huber imbalance and donut contamination, `tau` remains the paper's
-direct/hypothetical target; metadata also records the observed unconditional
-jump. These are not ordinary iid valid-RD coverage benchmarks.
+Dependence scenarios are separately labeled. Frölich-Huber includes only the
+balanced-covariate settings, where the RD jump equals the direct effect.
 
 ## Validation
 
