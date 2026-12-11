@@ -51,9 +51,9 @@ get.Lipschitz.constant <- function(y, x, threshold,
   max(B, eps)
 }
 
-# Pre-test for diff.curvatures. An F-test compares separate cubics on the two sides with a common quadratic
-# and cubic term. A goodness-of-fit check of the separate cubics decides whether the F-test is used; when the
-# check rejects, bias_aware_pretest decides instead.
+# Pre-test for diff.curvatures. An HC3 Wald test compares separate cubics on the two sides with a common
+# quadratic and cubic term. A goodness-of-fit check of the separate cubics decides whether the Wald test is used;
+# when the check rejects, bias_aware_pretest decides instead.
 pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket){
   W = as.numeric(xc >= 0)
   if(min(length(unique(xc[W == 0])), length(unique(xc[W == 1]))) < 4){
@@ -62,10 +62,17 @@ pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket){
     return(list(diff.curvatures = FALSE, separate.cubics = FALSE))
   }
 
-  # F-test
-  fit1 = stats::lm(y ~ W * I(xc) + I(xc^2) + I(xc^3))
-  fit2 = stats::lm(y ~ W * (I(xc) + I(xc^2) + I(xc^3)))
-  cubic.differs = isTRUE(as.numeric(stats::anova(fit1, fit2)[["Pr(>F)"]][2]) <= signif.curvature)
+  # HC3 Wald test that the quadratic and cubic terms of the separate cubics are equal on the two sides
+  X = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3, W * xc^3)
+  fit = qr(X)
+  b = qr.coef(fit, y)
+  r = qr.resid(fit, y)
+  h = rowSums(qr.Q(fit)^2)
+  bread = chol2inv(qr.R(fit))
+  V = bread %*% crossprod(X * ifelse(1 - h > 1e-8, r/pmax(1 - h, 1e-8), 0)) %*% bread
+  k = c(6, 8)
+  wald.pvalue = stats::pchisq(drop(crossprod(b[k], solve(V[k, k], b[k]))), 2, lower.tail = FALSE)
+  cubic.differs = isTRUE(wald.pvalue <= signif.curvature)
 
   # bins on each side: the distinct values of xc, or up to 50 quantile bins
   bins = integer(length(xc))
