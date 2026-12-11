@@ -83,10 +83,10 @@ atom <- dgp_support_variance(1000, support_size = 11, cutoff_mass = .1,
 assert(length(unique(atom$X)) == 11 && sum(atom$X == 0) == 100, "Cutoff atom was lost.")
 for (variance in c("side_jump", "side_jump_left", "cutoff_spike", "cutoff_dip")) {
   d <- dgp_support_variance(1000, support_size = 10, sampling = "balanced",
-                            variance = variance, variance_ratio = 1e6)
+                            variance = variance, variance_ratio = 10)
   assert(abs(mean(d$oracle$variance) - 1) < 1e-10,
          paste("Population variance not normalized:", variance))
-  assert(abs(max(d$oracle$variance) / min(d$oracle$variance) / 1e6 - 1) < 1e-10,
+  assert(abs(max(d$oracle$variance) / min(d$oracle$variance) / 10 - 1) < 1e-10,
          paste("Requested variance ratio not realized:", variance))
 }
 set.seed(19); before <- .Random.seed

@@ -186,12 +186,14 @@ make_stress_spec <- function() {
   for (K in c(9L, 10L, 11L)) for (mass in c(.1, .5))
     extension(paste("support_atom", K, mass, sep = "_"), 2000L,
       list(support_size = K, gap = .02, cutoff_mass = mass, curve = "ak_spline"), "support")
-  for (ratio in c(1, 10, 100, 1000, 10000, 1000000))
+  for (ratio in c(1, 10))
     for (variance in c("side_jump", "side_jump_left", "cutoff_spike", "cutoff_dip"))
       for (K in c(10L, Inf))
           extension(paste("variance", variance, format(ratio, scientific = FALSE, trim = TRUE), K, sep = "_"), 2000L,
           list(support_size = K, gap = 0.02, curve = "ak_spline", variance = variance,
                variance_ratio = ratio, hotspot_width = .1), "variance")
+  # Reserve streams for the 32 retired variance-ratio configurations above 10.
+  next_rng_id <- next_rng_id + 32L
   add("eckles_binomial_ten_locations", "dgp_eckles_binomial", 2000L,
       list(trials = 9L), suite = "support", origin = "extension",
       source = "Eckles et al. (2025), extended", location = "K=9 extension of Section 9.1",

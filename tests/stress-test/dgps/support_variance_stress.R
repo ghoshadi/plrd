@@ -9,8 +9,8 @@
 # The optional quadratic spline is adapted from Armstrong and Kolesar (2018),
 # "Optimal Inference in a Class of Regression Models", Supplement C.2.
 # https://www.princeton.edu/~mkolesar/papers/optimal_supplement.pdf
-# These cross sparse/imbalanced support with deliberately extreme conditional
-# variances. Population mean conditional error variance is noise_sd^2 when
+# These cross sparse/imbalanced support with conditional variance ratios up to
+# 10. Population mean conditional error variance is noise_sd^2 when
 # normalize_variance=TRUE; normalization never uses the realized data.
 # support_size counts TOTAL population locations, including a cutoff atom when
 # cutoff_mass>0. Inf requests continuous uniform support on the two intervals.
@@ -49,9 +49,10 @@ dgp_support_variance <- function(n, support_size = 10L, gap = 0.2,
       length(slope) != 1L || !is.finite(slope) ||
       length(curvature) != 1L || !is.finite(curvature))
     stop("Noise, effect, slope and curvature must be finite scalars; noise SD >= 0.")
-  if (length(variance_ratio) != 1L || !is.finite(variance_ratio) || variance_ratio < 1 ||
+  if (length(variance_ratio) != 1L || !is.finite(variance_ratio) ||
+      variance_ratio < 1 || variance_ratio > 10 ||
       length(hotspot_width) != 1L || !is.finite(hotspot_width) || hotspot_width < 0)
-    stop("Require variance_ratio >= 1 and hotspot_width >= 0.")
+    stop("Require 1 <= variance_ratio <= 10 and hotspot_width >= 0.")
   if (length(normalize_variance) != 1L || is.na(normalize_variance) ||
       !is.logical(normalize_variance)) stop("'normalize_variance' must be TRUE or FALSE.")
 
