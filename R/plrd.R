@@ -7,9 +7,8 @@
 #' @param X The running variable.
 #' @param threshold Sharp Regression Discontinuity threshold "c" at which CATE is to be estimated.
 #' @param max.window A reasonable window for estimating the Lipschitz bound on curvature accurately. Default is the whole range.
-#' @param W Optional binary treatment indicators, one per observation. Only sharp RDD is supported,
-#' so supplied indicators must equal `as.integer(X >= threshold)`, including observations outside `max.window`.
-#' If NULL, these indicators are computed from X.
+#' @param W The treatment indicator. Only sharp RD is supported for now, so supplied
+#' indicators must match `X >= threshold` or execution halts. Default is NULL.
 #' @param Lipschitz.constant A Lipschitz bound for the second derivative of mu_w(x) = E(Y(w) | X = x).
 #' @param sigma.sq An estimate of the homoskedastic variance of Y conditional on X.
 #' @param alpha Coverage probability of confidence intervals.
@@ -73,22 +72,14 @@ plrd <- function (Y, X, threshold, W = NULL,
     stop("Threshold must be within the range of the running variable.")
   }
 
-  # Validate the sharp-RD treatment rule on the original sample, before windowing.
-  if(is.null(W)){
-    W = as.integer(X >= threshold)
-  } else {
+  if(!is.null(W)){
     W = as.vector(W)
-    if(length(W) != length(X)){
-      stop("Treatment indicators (W) must have the same length as X and Y.")
+    if(length(W) != length(X) || !(is.numeric(W) || is.logical(W)) ||
+       anyNA(W) || any(W != as.integer(X >= threshold))){
+      stop("Only sharp RD is supported for now: W must match X >= threshold.")
     }
-    if(!(is.numeric(W) || is.logical(W)) || anyNA(W) || any(!W %in% c(0, 1))){
-      stop("Treatment indicators (W) must contain only 0 and 1, without missing values.")
-    }
-    if(any(W != as.integer(X >= threshold))){
-      stop("Only sharp RDD is supported: W must equal as.integer(X >= threshold).")
-    }
-    W = as.integer(W)
   }
+  W = as.integer(X >= threshold)
 
   if(sum(X == threshold) > 0){
     message("Detected observations with running variable equal to the threshold; assigning them to the treated group.")

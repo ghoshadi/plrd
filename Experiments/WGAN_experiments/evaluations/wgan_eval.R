@@ -29,16 +29,13 @@ run_reps <- function(file, reps, batch, cores, lapply.fun = mclapply) {
   do.call(rbind, Map(function(x, i) if (is.data.frame(x)) x else lost_rep(file, i, x), r, reps))
 }
 
-# prints the reps per dataset and the main and ablation tables; complete is TRUE when every dataset has all reps
+# Validate the run before printing the reps per dataset and the main and ablation tables.
 print_tables <- function(all, reps) {
-  complete <- validate_replications(all, "dataset", datasets$file, reps, methods)
+  validate_replications(all, "dataset", datasets$file, reps, methods)
   results <- split(all, factor(all$dataset, intersect(datasets$file, all$dataset)))
   for (r in results) {
     got <- length(unique(r$rep))
-    failed <- tapply(is.na(r$estimate), factor(r$method, methods), sum)
-    failed <- failed[failed > 0]
-    fails <- if (length(failed) > 0) paste0(", failed fits: ", paste(names(failed), failed, collapse = ", ")) else ""
-    cat(sprintf("%s: %d of %d reps%s\n", r$dataset[1], got, reps, fails))
+    cat(sprintf("%s: %d of %d reps\n", r$dataset[1], got, reps))
   }
   rows <- do.call(rbind, lapply(results, function(r) summary_row(r, truth_of(r$dataset[1]))))
   cols <- function(m) c("dataset", paste(rep(m, each = 3), c("coverage", "width", "rmse"), sep = "_"))
@@ -48,7 +45,7 @@ print_tables <- function(all, reps) {
   print(main[-1], digits = 3)
   cat("\nAblation table\n")
   print(ablation[-1], digits = 3)
-  list(main = main, ablation = ablation, complete = complete)
+  list(main = main, ablation = ablation)
 }
 
 usage <- paste("Usage:",
@@ -102,8 +99,6 @@ if (length(files) == 0) {
   cat("No finished blocks of reps yet\n")
   quit(status = 1)
 }
-tab <- print_tables(do.call(rbind, lapply(files, read.csv)), reps)
-if (tab$complete) {
-  write.csv(tab$main, file.path(run, "wgan_table_main.csv"), row.names = FALSE)
-  write.csv(tab$ablation, file.path(run, "wgan_table_ablation.csv"), row.names = FALSE)
-} else quit(status = 1)
+tab <- print_tables(do.call(rbind, lapply(files, read.csv, colClasses = c(error = "character"))), reps)
+write.csv(tab$main, file.path(run, "wgan_table_main.csv"), row.names = FALSE)
+write.csv(tab$ablation, file.path(run, "wgan_table_ablation.csv"), row.names = FALSE)

@@ -31,9 +31,8 @@ plrd(
 
 \item{threshold}{Sharp Regression Discontinuity threshold "c" at which CATE is to be estimated.}
 
-\item{W}{Optional binary treatment indicators, one per observation. Only sharp RDD is supported,
-so supplied indicators must equal \code{as.integer(X >= threshold)}, including observations outside \code{max.window}.
-If NULL, these indicators are computed from X.}
+\item{W}{The treatment indicator. Only sharp RD is supported for now, so supplied
+indicators must match \code{X >= threshold} or execution halts. Default is NULL.}
 
 \item{max.window}{A reasonable window for estimating the Lipschitz bound on curvature accurately. Default is the whole range.}
 

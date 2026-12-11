@@ -24,8 +24,9 @@ expect_error <- function(expr, pattern) {
 
 example <- rows_for("setting", 0:4)
 check <- function(data) validate_replications(data, "setting", 0:4, 2, definitions$methods)
-stopifnot(check(example), !check(example[example$rep == 1, ]),
-          !check(example[example$setting != 0, ]))
+stopifnot(is.null(check(example)))
+expect_error(check(example[example$rep == 1, ]), "Incomplete replication results")
+expect_error(check(example[example$setting != 0, ]), "Incomplete replication results")
 expect_error(check(rbind(example, example[example$rep == 1, ])), "Duplicate replication keys")
 expect_error(check(transform(example, rep = rep + 1)), "Replication IDs")
 expect_error(check(transform(example, rep = 1.5)), "Replication IDs")
@@ -34,9 +35,23 @@ expect_error(check(example[-1, ]), "Missing method rows")
 expect_error(check(transform(example, setting = 99)), "Unknown or missing setting")
 expect_error(check(transform(example, method = "unknown")), "Unknown or missing method")
 expect_error(check(example[FALSE, ]), "No replication rows")
-failed <- example
-failed$estimate <- failed$lower <- failed$upper <- NA_real_
-stopifnot(check(failed)) # Failed fits remain represented by rows; scoring policy is unchanged.
+expect_error(check(example[setdiff(names(example), "error")]), "missing required columns")
+for (message in c("fit failed", "")) {
+  failed <- example
+  failed$error[1] <- message
+  expect_error(check(failed), "Failed fits recorded")
+}
+for (column in c("estimate", "lower", "upper")) {
+  for (value in c(NA_real_, NaN, Inf, -Inf)) {
+    failed <- example
+    failed[[column]][1] <- value
+    expect_error(check(failed), "must be numeric and finite")
+  }
+  failed <- example
+  failed[[column]] <- as.character(failed[[column]])
+  expect_error(check(failed), "must be numeric and finite")
+}
+expect_error(check(transform(example, lower = upper + 1)), "Invalid confidence intervals")
 
 # Exercise both real tables entrypoints in subprocesses, replacing only library loading.
 # Tables mode itself needs base R and the sourced helpers, so fitting dependencies are unnecessary.
@@ -58,6 +73,7 @@ run_tables <- function(script, data, file, main, expected.status, error = NULL, 
   if (status != expected.status) stop(paste(output, collapse = "\n"))
   tables <- c(main, sub("_main\\.csv$", "_ablation.csv", main))
   stopifnot(all(file.exists(file.path(run, tables)) == (expected.status == 0)))
+  if (expected.status != 0) stopifnot(!any(grepl("Main table", output, fixed = TRUE)))
   if (!is.null(error)) stopifnot(any(grepl(error, output, fixed = TRUE)))
   if (!is.null(expected.rmse)) {
     table <- read.csv(file.path(run, main))
@@ -81,7 +97,20 @@ for (target in targets) {
   run(rbind(data, data[data$rep == 1, ]), 1, "Duplicate replication keys")
   run(transform(data, rep = rep + 1), 1, "Replication IDs")
   run(data[-1, ], 1, "Missing method rows")
-  run(data[data$rep == 1, ], 1, "Main table")
-  run(data[data[[target$group]] != target$groups[1], ], 1, "Main table")
+  run(data[data$rep == 1, ], 1, "Incomplete replication results")
+  run(data[data[[target$group]] != target$groups[1], ], 1, "Incomplete replication results")
+  for (message in c("fit failed", "")) {
+    failed <- data
+    failed$error[1] <- message
+    run(failed, 1, "Failed fits recorded")
+  }
+  for (column in c("estimate", "lower", "upper")) {
+    for (value in c(NA_real_, Inf)) {
+      failed <- data
+      failed[[column]][1] <- value
+      run(failed, 1, "must be numeric and finite")
+    }
+  }
+  run(transform(data, lower = upper + 1), 1, "Invalid confidence intervals")
 }
 cat("Replication validation checks passed.\n")
