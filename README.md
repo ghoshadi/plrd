@@ -7,7 +7,12 @@ The development version of this package can be installed using remotes:
 remotes::install_github("ghoshadi/plrd")
 ```
 Replication files for Ghosh, Imbens and Wager (2025) are available in
-the directory `Experiments`.
+the directory `Experiments/` in a Git clone. GitHub's Download ZIP omits
+`Experiments/`. To get the replication files, clone the repository:
+
+```sh
+git clone https://github.com/ghoshadi/plrd.git
+```
 
 Example usage:
 
