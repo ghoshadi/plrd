@@ -145,8 +145,8 @@ identified under smoothness restrictions. This is distinct from fitting errors.
 Ten locations are not a universal failure threshold: compare means, gaps, masses,
 sample sizes and realized support before deriving a package safeguard.
 
-No DGP jitters cutoff atoms. PLRD itself currently moves exact-cutoff observations
-slightly to the right; the raw diagnostics retain the original scores. Internal
+No DGP jitters cutoff atoms. PLRD preserves their exact coordinates and assigns
+observations at the cutoff to the treated group. Internal
 PLRD fold assignments are not returned by the package and are not reconstructed
 by this harness.
 
