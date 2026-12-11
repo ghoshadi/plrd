@@ -24,9 +24,12 @@ source("tests/stress-test/load.R")
 ids <- c("plrd_pure_noise_n500", "cct2014_lee_500",
          "support_16_500_ak_spline")
 spec <- SPEC[match(ids, SPEC$scenario_id), , drop = FALSE]
-results <- run_stress(spec, reps = 100, seed = 2026)
+results <- run_stress(spec, seed = 2026)
 summarize_stress(results)
 ```
+
+`run_stress()` defaults to **200 replications per scenario**. Pass `reps` to
+choose a different count.
 
 The two methods are PLRD and conventional local linear regression (LLR) from
 `rdrobust(p = 1, bwselect = "mserd")`, using its conventional estimate and 95%
@@ -34,12 +37,15 @@ confidence interval. `rdrobust` is an optional package; it is not added to PLRD'
 dependencies. The summary reports 95% coverage for both methods and the
 PLRD-to-LLR MSE ratio.
 
-Clustered DGPs return observation-aligned cluster IDs. LLR passes these to
+Clustered DGPs return observation-aligned cluster IDs. PLRD passes these as
+`clusters = ...`, using the API introduced in
+[PR #38](https://github.com/ghoshadi/plrd/pull/38). LLR passes them to
 `rdrobust(cluster = ..., vce = "hc0")` for cluster-robust residual-based inference;
 unclustered samples keep rdrobust's default nearest-neighbor variance estimator.
-**PLRD cluster-robust
-inference is an IOU:** its adapter retains the existing CI and labels the
-clustered comparison in the results.
+
+Clustered PLRD calls use the package's default calibration and the SPEC row's
+curvature choice, as do unclustered calls. Unclustered PLRD calls omit the
+cluster argument and remain compatible with builds predating PR #38.
 
 By default, the executor installs **this checkout** into an isolated temporary
 library before loading PLRD. It refuses to mix that build with a different PLRD
@@ -200,9 +206,10 @@ length. Noise arguments ending in `_sd` mean SD; `_variance` means variance.
 
 The executor strips `tau` and `oracle` before calling methods. Current PLRD is
 unadjusted because it has no covariate argument; `W` is treatment, not covariates.
-Neither method adjusts for auxiliary covariates. LLR uses the supplied cluster
-IDs with `vce="hc0"` for its cluster-robust CI; PLRD currently ignores them for inference, with
-an explicit IOU comment and `cluster_iou` diagnostic. No oracle smoothness or
+Neither method adjusts for auxiliary covariates. Both forward the supplied
+cluster IDs: PLRD uses `clusters`, and LLR uses `cluster` with `vce="hc0"`.
+Successful PLRD fits report whether clusters were returned by the package and
+record its working correlation `rho` when available. No oracle smoothness or
 variance is supplied to the estimators. Repeated running-variable values alone
 do not define clusters.
 
@@ -244,8 +251,9 @@ the saved SPEC and manifest to replay a run across catalogue revisions.
 - `attempted`, `plrd_successful`, `llr_successful`, and `paired_n` make failure
   denominators explicit. The ratio is `NA` when no paired results exist or the
   paired LLR MSE is zero. Missing fits are retained in `raw`.
-- `clustered` identifies clustered samples. `plrd_cluster_iou` marks PLRD
-  coverage that still uses its existing CI without a cluster correction.
+- `clustered` identifies clustered samples. `plrd_cluster_robust` reports whether
+  all successful PLRD fits record cluster-robust inference. It is `NA` when no
+  PLRD fit succeeds or the diagnostics do not establish the inference mode.
 
 Valid unbounded intervals count as returned intervals; malformed results remain
 visible as failures. Warnings alone do not discard a fit. Small pilot runs are
@@ -263,7 +271,8 @@ Rscript tests/stress-test/check.R
 The deterministic checks exercise every SPEC row at a bounded valid sample size,
 exact PLRD pure-noise draws, analytic targets, ten-location support, cutoff atoms,
 variance normalization at ratio 10, cluster-label validation and end-to-end
-alignment, per-scenario curvature-choice routing, RNG replay, oracle separation,
+alignment, exact PLRD cluster-argument forwarding, the 200-replication default,
+per-scenario curvature-choice routing, RNG replay, oracle separation,
 and failure and summary accounting.
 The core checks use mock adapters and require no optional packages. When rdrobust
 is installed, an additional regression compares clustered LLR directly with its

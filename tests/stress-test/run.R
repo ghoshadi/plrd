@@ -112,7 +112,7 @@ stress_valid_fit <- function(fit) {
 }
 
 run_stress <- function(spec = SPEC, methods = METHODS,
-                       reps = 100L, seed = 2026L,
+                       reps = 200L, seed = 2026L,
                        checkout = STRESS_REPO, install_checkout = TRUE,
                        library = file.path(tempdir(), "plrd-stress-library"),
                        output_dir = NULL, progress = interactive()) {
@@ -261,6 +261,12 @@ summarize_stress <- function(results) {
     p_ok <- p$status == "ok"; l_ok <- l$status == "ok"
     clustered <- if (!"clustered" %in% names(z)) FALSE else
       if (all(is.na(z$clustered))) NA else any(z$clustered, na.rm = TRUE)
+    robust <- if (!"fit_diagnostics" %in% names(p)) logical() else
+      vapply(p$fit_diagnostics[p_ok], function(d) {
+        value <- d$cluster_robust
+        if (!is.logical(value) || length(value) != 1L || is.na(value)) NA else value
+      }, NA)
+    plrd_cluster_robust <- if (!length(robust) || anyNA(robust)) NA else all(robust)
     coverage <- function(a, ok) if (any(ok))
       mean(a$lower[ok] <= a$truth[ok] & a$truth[ok] <= a$upper[ok]) else NA_real_
     paired <- merge(p[p_ok, c("replication", "estimate", "truth")],
@@ -269,7 +275,8 @@ summarize_stress <- function(results) {
     llr_mse <- if (nrow(paired)) mean((paired$estimate_llr - paired$truth)^2) else NA_real_
     ratio <- if (nrow(paired) && is.finite(llr_mse) && llr_mse > 0)
       mean((paired$estimate_plrd - paired$truth)^2) / llr_mse else NA_real_
-    data.frame(scenario_id = id, clustered = clustered, plrd_cluster_iou = clustered,
+    data.frame(scenario_id = id, clustered = clustered,
+      plrd_cluster_robust = plrd_cluster_robust,
       attempted = nrow(p),
       plrd_successful = sum(p_ok), llr_successful = sum(l_ok),
       plrd_coverage = coverage(p, p_ok), llr_coverage = coverage(l, l_ok),

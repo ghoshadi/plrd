@@ -147,8 +147,21 @@ assert(all(summary$plrd_successful == 3 & summary$llr_successful == 3),
 assert(all(summary$plrd_coverage == 1 & summary$llr_coverage == 1),
        "Unbounded valid intervals rejected.")
 assert(all(summary$mse_ratio == 1), "Equal estimators must have MSE ratio one.")
-assert(!any(summary$clustered) && !any(summary$plrd_cluster_iou),
-       "Unclustered comparisons were labeled as clustered.")
+assert(!any(summary$clustered) && all(is.na(summary$plrd_cluster_robust)),
+       "Cluster inference was inferred without successful-fit diagnostics.")
+unknown_robust <- paired_run
+for (i in which(unknown_robust$raw$method == "plrd"))
+  unknown_robust$raw$fit_diagnostics[[i]] <- list(cluster_robust = NA)
+assert(all(is.na(summarize_stress(unknown_robust)$plrd_cluster_robust)),
+       "Explicitly unknown cluster-robust diagnostics were converted to FALSE.")
+
+# The default is an actual replication count, not just a documented value.
+default_run <- run_stress(spec[1L, , drop = FALSE],
+                           list(plrd = mock, llr = mock), progress = FALSE)
+assert(identical(default_run$metadata$reps, 200L) &&
+         all(table(default_run$raw$method) == 200L) &&
+         identical(sort(unique(default_run$raw$replication)), seq_len(200L)),
+       "The executor did not use 200 replications by default.")
 
 # Exercise SPEC-to-adapter routing without an optional PLRD installation.
 # Replace only the package callee in a copy of the real adapter. The stub sees
@@ -161,9 +174,9 @@ plrd_curvature_stub <- function(Y, X, threshold, alpha, seed, diff.curvatures = 
        Lipschitz.constant = 1, diff.curvatures = diff.curvatures,
        gamma = rep(1 / length(X), length(X)))
 }
-replace_plrd_callee <- function(expr) {
-  if (identical(expr, quote(plrd::plrd))) return(quote(plrd_curvature_stub))
-  if (is.call(expr)) return(as.call(lapply(expr, replace_plrd_callee)))
+replace_plrd_callee <- function(expr, replacement = quote(plrd_curvature_stub)) {
+  if (identical(expr, quote(plrd::plrd))) return(replacement)
+  if (is.call(expr)) return(as.call(lapply(expr, replace_plrd_callee, replacement = replacement)))
   expr
 }
 curvature_adapter <- stress_method_plrd
@@ -188,6 +201,9 @@ assert(all(curvature_run$raw$status == "ok") &&
 requested <- vapply(curvature_run$raw$fit_diagnostics,
                     function(x) x$diff_curvatures_requested, NA)
 assert(identical(requested, c(FALSE, NA, TRUE)), "Requested curvature modes were not recorded.")
+assert(all(vapply(curvature_run$raw$fit_diagnostics,
+                   function(x) identical(x$cluster_robust, FALSE), TRUE)),
+       "Unclustered PLRD calls were labeled as cluster-robust.")
 
 # Older/custom SPECs without the optional column keep PLRD's NULL default.
 curvature_legacy <- curvature_spec[2L, , drop = FALSE]
@@ -206,17 +222,23 @@ cluster_spec$n <- 203L
 cluster_spec$args[[1L]] <- list(cluster_size = 8L, icc = .4, profile = "lee")
 cluster_mock <- function(d, level, seed) {
   assert(identical(d$cluster, expected_cluster), "Executor dropped or reordered cluster IDs.")
-  assert(all(vapply(split(d$X, d$cluster), function(x) length(unique(x)) == 1L, TRUE)),
+  assert(all(vapply(split(d$X, d$cluster, drop = TRUE), function(x) length(unique(x)) == 1L, TRUE)),
          "Cluster IDs do not align with their shared scores.")
   assert(is.null(d$tau) && is.null(d$oracle), "Oracle values leaked with clusters.")
   list(estimate = 0, lower = -Inf, upper = Inf,
        diagnostics = list())
 }
-cluster_plrd_mock <- function(d, level, seed) {
-  f <- cluster_mock(d, level, seed)
-  f$diagnostics <- list(cluster_robust = FALSE, cluster_iou = TRUE)
-  f
+plrd_cluster_stub <- function(Y, X, threshold, alpha, seed,
+                              diff.curvatures = NULL, clusters = NULL) {
+  cluster_mock(list(X = X, Y = Y, threshold = threshold, cluster = clusters), alpha, seed)
+  list(tau.hat = 0, ci.lower = -Inf, ci.upper = Inf,
+       sampling.se = 1, max.bias = 0, Lipschitz.constant = 1,
+       diff.curvatures = diff.curvatures, clusters = clusters, rho = .5,
+       gamma = rep(1 / length(X), length(X)))
 }
+cluster_plrd_mock <- stress_method_plrd
+body(cluster_plrd_mock) <- replace_plrd_callee(body(cluster_plrd_mock), quote(plrd_cluster_stub))
+attr(cluster_plrd_mock, "package") <- NULL
 cluster_llr_mock <- function(d, level, seed) {
   f <- cluster_mock(d, level, seed)
   f$diagnostics <- list(cluster_robust = TRUE)
@@ -232,15 +254,57 @@ assert(all(vapply(cluster_results$raw$sample_diagnostics, function(x)
   "Cluster count diagnostics are incorrect.")
 assert(all(vapply(cluster_results$raw$fit_diagnostics[
   cluster_results$raw$method == "plrd"], function(x)
-    identical(x$cluster_robust, FALSE) && identical(x$cluster_iou, TRUE), TRUE)),
-  "PLRD cluster-inference IOU diagnostics were lost.")
+    identical(x$cluster_robust, TRUE), TRUE)),
+  "PLRD cluster-robust inference diagnostics were lost.")
 assert(all(vapply(cluster_results$raw$fit_diagnostics[
   cluster_results$raw$method == "llr"], function(x)
     identical(x$cluster_robust, TRUE), TRUE)),
   "LLR cluster-robust inference diagnostics were lost.")
 cluster_summary <- summarize_stress(cluster_results)
-assert(cluster_summary$clustered && cluster_summary$plrd_cluster_iou,
-       "PLRD's outstanding clustered-inference IOU is not visible in the summary.")
+assert(cluster_summary$clustered && cluster_summary$plrd_cluster_robust,
+       "Successful PLRD cluster-robust inference is not visible in the summary.")
+
+# Labels must reach PLRD unchanged, not just the executor or an intermediate mock.
+dgp_labeled_cluster_fixture <- function(n, label_type) {
+  d <- dgp_clustered(n, cluster_size = 8L, icc = .4, profile = "lee")
+  labels <- paste0("group-", d$cluster)
+  d$cluster <- if (label_type == "factor") factor(labels,
+    levels = c("unused", paste0("group-", seq_len(26L)))) else labels
+  d
+}
+numeric_cluster <- expected_cluster
+for (label_type in c("character", "factor")) {
+  labels <- paste0("group-", numeric_cluster)
+  expected_cluster <- if (label_type == "factor") factor(labels,
+    levels = c("unused", paste0("group-", seq_len(26L)))) else labels
+  labeled_spec <- cluster_spec
+  labeled_spec$generator <- "dgp_labeled_cluster_fixture"
+  labeled_spec$args[[1L]] <- list(label_type = label_type)
+  labeled_run <- run_stress(labeled_spec, list(plrd = cluster_plrd_mock),
+                             reps = 1L, progress = FALSE)
+  assert(identical(labeled_run$raw$status, "ok"),
+         paste("PLRD cluster argument changed", label_type, "labels."))
+}
+expected_cluster <- numeric_cluster
+
+# Preserve clustered fit errors and never retry without the supplied cluster IDs.
+cluster_calls <- 0L
+plrd_cluster_error_stub <- function(..., clusters = NULL) {
+  cluster_calls <<- cluster_calls + 1L
+  assert(identical(clusters, expected_cluster), "A clustered fit retried as independent.")
+  stop("intentional clustered fit failure")
+}
+cluster_error_adapter <- stress_method_plrd
+body(cluster_error_adapter) <- replace_plrd_callee(body(cluster_error_adapter), quote(plrd_cluster_error_stub))
+attr(cluster_error_adapter, "package") <- NULL
+cluster_error_run <- run_stress(cluster_spec,
+  list(plrd = cluster_error_adapter, llr = cluster_llr_mock), reps = 2L, progress = FALSE)
+failed_plrd <- cluster_error_run$raw[cluster_error_run$raw$method == "plrd", ]
+assert(cluster_calls == 2L && all(failed_plrd$status == "fit_error") &&
+         all(failed_plrd$error == "intentional clustered fit failure"),
+       "Clustered fit errors were hidden or retried without clusters.")
+assert(is.na(summarize_stress(cluster_error_run)$plrd_cluster_robust),
+       "Failed PLRD fits were labeled as successful cluster-robust inference.")
 
 # Three known replications distinguish the MSE ratio (.25) from its square root
 # (.5), exclude an unmatched LLR error from the ratio, and check coverage's

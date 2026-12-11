@@ -1,22 +1,26 @@
 # Estimator adapters, not DGPs. alpha in plrd means confidence LEVEL.
 # Ghosh, Imbens and Wager, PLRD (2025/2026), https://arxiv.org/abs/2503.09907.
 stress_method_plrd <- function(d, level, seed) {
-  # IOU: PLRD has no cluster-robust CIs yet. Cluster IDs reach this adapter,
-  # but the fit still uses the existing inference; flag these results explicitly.
-  f <- plrd::plrd(d$Y, d$X, threshold = d$threshold, alpha = level, seed = seed,
-                  diff.curvatures = d$plrd_diff_curvatures)
+  fit_args <- list(Y = d$Y, X = d$X, threshold = d$threshold, alpha = level,
+                   seed = seed, diff.curvatures = d$plrd_diff_curvatures)
+  # PR #38 uses 'clusters' (plural). Omit the argument for IID samples so those
+  # runs also work with earlier PLRD builds. Cluster errors are retained by the
+  # executor; do not retry without clusters or supply oracle calibration.
+  if (!is.null(d$cluster)) fit_args$clusters <- d$cluster
+  f <- do.call(plrd::plrd, fit_args)
   list(estimate = f$tau.hat, lower = f$ci.lower, upper = f$ci.upper,
        diagnostics = list(sampling_se = f$sampling.se, max_bias = f$max.bias,
                           lipschitz = f$Lipschitz.constant,
                           diff_curvatures = f$diff.curvatures,
                           diff_curvatures_requested = if (is.null(d$plrd_diff_curvatures))
                             NA else d$plrd_diff_curvatures,
-                          cluster_robust = FALSE, cluster_iou = !is.null(d$cluster),
+                          cluster_robust = !is.null(f$clusters), rho = f$rho,
                           weights = f$gamma))
 }
 attr(stress_method_plrd, "package") <- "plrd"
 attr(stress_method_plrd, "configuration") <- list(
-  diff.curvatures = "SPEC plrd_diff_curvatures; NA or absent means automatic (NULL)")
+  diff.curvatures = "SPEC plrd_diff_curvatures; NA or absent means automatic (NULL)",
+  clusters = "DGP cluster IDs when provided; omitted for IID samples")
 
 # Calonico, Cattaneo and Titiunik (2014), https://doi.org/10.3982/ECTA11757;
 # rdrobust bandwidth documentation: https://rdpackages.github.io/rdrobust/.
