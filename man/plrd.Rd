@@ -45,7 +45,11 @@ indicators must match \code{X >= threshold} or execution halts. Default is NULL.
 \item{alpha}{Coverage probability of confidence intervals.}
 
 \item{diff.curvatures}{Set true if user believes the curvatures are different before and after the threshold c.
-If NULL, we run a pre-test as described in the paper.}
+If NULL, we run a pre-test as described in the paper. Its goodness-of-fit
+check requires at least eight strata on each side of the cutoff, with at
+least three observations per stratum and, when clusters are supplied, at
+least three distinct clusters represented in each stratum. Adjacent strata
+are merged to meet these minimums within max.window.}
 
 \item{signif.curvature}{Significance level for testing whether curvature is different before and after the threshold,
 used when diff.curvatures = NULL.}
