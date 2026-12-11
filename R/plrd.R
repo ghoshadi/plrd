@@ -18,8 +18,9 @@
 #' least three observations per stratum and, when clusters are supplied, at
 #' least three distinct clusters represented in each stratum. Adjacent strata
 #' are merged to meet these minimums within max.window.
-#' @param signif.curvature Significance level for testing whether curvature is different before and after the threshold,
-#' used when diff.curvatures = NULL.
+#' @param signif.curvature Significance level for the cubic Wald and goodness-of-fit
+#' tests used when diff.curvatures = NULL. The bias-aware fallback uses significance
+#' level 0.1 independently of this argument.
 #' @param bin.width Bin width for discrete approximation.
 #' @param num.bucket Number of bins for discrete approximation. Can only be used if bin.width = NULL.
 #' @param use.spline Whether non-parametric components should be modeled as cubic splines

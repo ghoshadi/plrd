@@ -51,8 +51,9 @@ least three observations per stratum and, when clusters are supplied, at
 least three distinct clusters represented in each stratum. Adjacent strata
 are merged to meet these minimums within max.window.}
 
-\item{signif.curvature}{Significance level for testing whether curvature is different before and after the threshold,
-used when diff.curvatures = NULL.}
+\item{signif.curvature}{Significance level for the cubic Wald and goodness-of-fit
+tests used when diff.curvatures = NULL. The bias-aware fallback uses significance
+level 0.1 independently of this argument.}
 
 \item{bin.width}{Bin width for discrete approximation.}
 
