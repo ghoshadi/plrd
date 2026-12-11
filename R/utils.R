@@ -56,10 +56,37 @@ get.Lipschitz.constant <- function(y, x, threshold,
 # when the check rejects, bias_aware_pretest decides instead.
 pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket){
   W = as.numeric(xc >= 0)
-  if(min(length(unique(xc[W == 0])), length(unique(xc[W == 1]))) < 4){
-    warning("Fewer than 4 distinct X values on one side of the threshold, so the curvature test ",
-            "cannot be run; assuming a common second derivative at the threshold.", call. = FALSE)
-    return(list(diff.curvatures = FALSE, separate.cubics = FALSE))
+
+  # bins on each side: the distinct values of xc, or up to 50 quantile bins
+  bins = integer(length(xc))
+  for(side in 0:1){
+    i = which(W == side)
+    v = abs(xc[i])
+    if(length(unique(v)) <= 50){
+      b = match(v, sort(unique(v)))
+    } else {
+      probs = seq(0, 1, length.out = min(50, floor(length(v)/5)) + 1)
+      b = as.integer(cut(v, unique(stats::quantile(v, probs, names = FALSE)), include.lowest = TRUE))
+    }
+    counts = tabulate(match(b, sort(unique(b))))
+    while(length(counts) >= 8 && any(counts < 10)){
+      # Merge the first undersized bin with the next, or the previous bin at the end.
+      small.bin = which(counts < 10)[1]
+      neighbor = if(small.bin < length(counts)) small.bin + 1L else small.bin - 1L
+      labels = sort(unique(b))
+      b[b == labels[small.bin]] = labels[neighbor]
+
+      # Renumber the remaining bins and update their sizes after each merge.
+      b = match(b, sort(unique(b)))
+      counts = tabulate(b)
+    }
+    if(length(counts) < 8 || any(counts < 10)){
+      stop("Automatic validation of the linear CATE assumptions requires being able to create ",
+           "at least 8 distinct strata of the running variable on each side of the cutoff, ",
+           "with 10 datapoints each. To proceed, please  set the diff.curvatures argument in ",
+           "the plrd call to either TRUE or FALSE rather than NULL.", call. = FALSE)
+    }
+    bins[i] = 2 * b + side
   }
 
   # HC3 Wald test that the quadratic and cubic terms of the separate cubics are equal on the two sides
@@ -74,21 +101,7 @@ pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket){
   wald.pvalue = stats::pchisq(drop(crossprod(b[k], solve(V[k, k], b[k]))), 2, lower.tail = FALSE)
   cubic.differs = isTRUE(wald.pvalue <= signif.curvature)
 
-  # bins on each side: the distinct values of xc, or up to 50 quantile bins
-  bins = integer(length(xc))
-  for(side in 0:1){
-    i = which(W == side)
-    v = abs(xc[i])
-    if(length(unique(v)) <= 50){
-      b = match(v, sort(unique(v)))
-    } else {
-      probs = seq(0, 1, length.out = min(50, floor(length(v)/5)) + 1)
-      b = as.integer(cut(v, unique(stats::quantile(v, probs, names = FALSE)), include.lowest = TRUE))
-    }
-    bins[i] = 2 * b + side
-  }
-
-  # goodness-of-fit check: separate cubics plus bin indicators, on bins with at least two observations;
+  # goodness-of-fit check: separate cubics plus bin indicators, on the validated bins;
   # HC3 Wald test that the bin indicators left after dropping collinear columns are zero
   keep = tabulate(bins)[bins] > 1
   Z = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3, W * xc^3)[keep, ]

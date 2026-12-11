@@ -295,13 +295,13 @@ test_that("plrd rejects invalid inputs", {
   expect_error(plrd(Y, X.na, 0), "remove any NA values")
 })
 
-test_that("plrd runs without warnings when one side of the threshold has few observations", {
+test_that("automatic curvature selection requires enough observations on each side", {
   set.seed(42)
   n <- 1000
   X <- rnorm(n, mean = 2, sd = 1)
   W <- as.numeric(X >= 4)
   Y <- 1 - 0.4 * X^2 + 2.0 * W + rnorm(n, sd = 0.9)
-  expect_no_warning(plrd(Y, X, 4))
+  expect_error(plrd(Y, X, 4), "Automatic validation of the linear CATE assumptions")
 })
 
 test_that("plrd leaves the random number state unchanged and its seed fixes the sample splits", {

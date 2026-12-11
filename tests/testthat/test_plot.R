@@ -54,7 +54,7 @@ test_that("plotting runs across settings and types without error", {
   # setting 3: normal X, more noise, threshold in tail of distribution
   X <- rnorm(n, mean = threshold, sd = 1); W <- as.numeric(X >= 4)
   Y <- 1 - 0.4 * X^2 + 2.0 * W + rnorm(n, sd = 0.9)
-  fit3 <- plrd(Y, X, 4)
+  fit3 <- plrd(Y, X, 4, diff.curvatures = FALSE)
   for (t in c("default", "weights", "combined")) expect_no_error(plot(fit3, type = t))
 
   # setting 4: normal X, small jump, curved baseline
