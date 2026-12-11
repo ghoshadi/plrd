@@ -22,12 +22,14 @@ ids <- c("plrd_pure_noise_n500", "cct2014_lee_500",
          "support_10_500_ak_spline")
 spec <- SPEC[match(ids, SPEC$scenario_id), , drop = FALSE]
 results <- run_stress(spec, reps = 100, seed = 2026)
-summarize_stress(results, baseline = "rdrobust")
+summarize_stress(results)
 ```
 
-The default methods are PLRD, robust bias-corrected `rdrobust`, and `RDHonest`.
-The latter two are optional packages: install them separately or select fewer
-methods. They are not added to the package's dependencies.
+The two methods are PLRD and conventional local linear regression (LLR) from
+`rdrobust(p = 1, bwselect = "mserd")`, using its conventional estimate and 95%
+confidence interval. `rdrobust` is an optional package; it is not added to PLRD's
+dependencies. The summary reports 95% coverage for both methods and the
+PLRD-to-LLR MSE ratio.
 
 By default, the executor installs **this checkout** into an isolated temporary
 library before loading PLRD. It refuses to mix that build with a different PLRD
@@ -38,9 +40,8 @@ package versions and paths, Git commit/status, and session information. Pass
 `install_checkout = FALSE` explicitly opts into testing already installed code.
 
 ```r
-# Generators and custom methods can be used without PLRD or either baseline.
+# Generators can be used independently of either estimator.
 d <- dgp_pure_noise(500)
-small <- run_stress(spec, methods = METHODS["plrd"], reps = 10)
 
 # Save a manifest and one RDS result file after each completed scenario.
 # Use a fresh directory for each run; existing manifests are not overwritten.
@@ -158,8 +159,8 @@ length. Noise arguments ending in `_sd` mean SD; `_variance` means variance.
 
 The executor strips `tau` and `oracle` before calling methods. Current PLRD is
 unadjusted because it has no covariate argument; `W` is treatment, not covariates.
-The optional `rdrobust_covariates` adapter is separately named. No oracle
-smoothness or variance is supplied to the default estimators.
+Both methods are unadjusted. No oracle smoothness or variance is supplied to
+the estimators.
 
 Custom adapters accept `(d, level, seed)` and return:
 
@@ -168,8 +169,8 @@ list(estimate = ..., lower = ..., upper = ..., diagnostics = list())
 ```
 
 Set `attr(adapter, "package")` for optional dependency checks. The confidence
-level is translated to PLRD's `alpha=level`, rdrobust's percentage scale, and
-RDHonest's `alpha=1-level`. The default PLRD adapter supplies a reproducible
+level is translated to PLRD's `alpha=level` and rdrobust's percentage scale.
+The executor fixes the level at .95. The PLRD adapter supplies a reproducible
 per-replication sample-split seed; it does not change spline or support settings.
 
 `run_stress()` returns `raw`, `spec`, and `metadata`. `raw` has exactly one row
@@ -185,18 +186,20 @@ is independent of method order or selection. Each method starts from the same
 saved post-generation RNG state; the caller's RNG state is restored. Retain
 the saved SPEC and manifest to replay a run across catalogue revisions.
 
-`summarize_stress()` deliberately keeps metric policy small and explicit:
+`summarize_stress()` returns one row per scenario:
 
-- Coverage, RMSE, bias and width are conditional on successful returned results;
-  attempted/successful/failed counts accompany them.
-- `covered_and_returned` divides successful covering intervals by all attempts.
-  It is a return-and-coverage fraction, not ordinary CI coverage.
-- `coverage_mcse` is a binomial Monte Carlo SE; small pilot runs are not evidence
-  of nominal coverage.
-- Paired RMSE ratios use the common successful replications with the named
-  baseline, report `paired_n`, and are `NA` if no pair exists or baseline RMSE is zero.
-- Valid unbounded intervals remain valid and count in `unbounded`; malformed
-  results remain visible as failures. Warnings alone do not discard a fit.
+- `plrd_coverage` and `llr_coverage`: fractions of each method's successful
+  returned intervals covering the true treatment effect.
+- `mse_ratio`: mean squared estimation error for PLRD divided by that for LLR,
+  evaluated on the same replications where both methods succeeded. A value below
+  one favors PLRD. This is an MSE ratio, without square roots.
+- `attempted`, `plrd_successful`, `llr_successful`, and `paired_n` make failure
+  denominators explicit. The ratio is `NA` when no paired results exist or the
+  paired LLR MSE is zero. Missing fits are retained in `raw`.
+
+Valid unbounded intervals count as returned intervals; malformed results remain
+visible as failures. Warnings alone do not discard a fit. Small pilot runs are
+not evidence of nominal coverage.
 
 Dependence and identification-violation scenarios are separately labeled. For
 Frölich-Huber imbalance and donut contamination, `tau` remains the paper's

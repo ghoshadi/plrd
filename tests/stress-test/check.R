@@ -14,6 +14,7 @@ assert(identical(before, .Random.seed), "Loading changed the caller RNG.")
 assert(!anyDuplicated(SPEC$scenario_id), "Duplicated scenario ids.")
 assert(any(SPEC$scenario_id == "plrd_pure_noise_n500"), "PLRD pure-noise profile missing.")
 assert(all(vapply(SPEC$args, is.list, TRUE)), "SPEC parameters are not lists.")
+assert(identical(names(METHODS), c("plrd", "llr")), "Unexpected default estimator.")
 
 # Exact reproduction of the PLRD repository's original pure-noise draw sequence.
 set.seed(17); expected_x <- runif(500, -1, 1); expected_y <- rnorm(500)
@@ -83,13 +84,41 @@ assert(all(full$raw$status[full$raw$method == "bad"] == "fit_error"), "Errors we
 assert(all(full$raw$status[full$raw$method %in% c("invalid", "bad_diag")] == "invalid_result"),
        "Malformed adapter results were accepted.")
 assert(all(nzchar(full$raw$warnings[full$raw$method == "warn"])), "Warnings were lost.")
-summary <- summarize_stress(full, baseline = "mock")
-assert(all(summary$failed[summary$method == "bad"] == 3), "Failures missing from summary.")
-assert(all(summary$coverage[summary$method == "mock"] == 1), "Unbounded valid intervals rejected.")
-assert(all(summary$paired_rmse_ratio[summary$method == "mock"] == 1), "Paired baseline ratio wrong.")
+paired_run <- run_stress(spec, list(plrd = mock, llr = mock), reps = 3L, progress = FALSE)
+summary <- summarize_stress(paired_run)
+assert(all(summary$plrd_successful == 3 & summary$llr_successful == 3),
+       "Successful-fit counts are incorrect.")
+assert(all(summary$plrd_coverage == 1 & summary$llr_coverage == 1),
+       "Unbounded valid intervals rejected.")
+assert(all(summary$mse_ratio == 1), "Equal estimators must have MSE ratio one.")
+
+# Three known replications distinguish the MSE ratio (.25) from its square root
+# (.5), exclude an unmatched LLR error from the ratio, and check coverage's
+# method-specific successful-fit denominators.
+fixture_raw <- data.frame(
+  scenario_id = "known", replication = rep(1:3, 2),
+  method = rep(c("plrd", "llr"), each = 3), truth = 0,
+  estimate = c(1, 2, NA, 2, 4, 6),
+  lower = c(-1, 1, NA, -1, -1, -1), upper = c(1, 3, NA, 3, 5, 7),
+  status = c("ok", "ok", "fit_error", "ok", "ok", "ok"),
+  stringsAsFactors = FALSE)
+fixture <- structure(list(raw = fixture_raw), class = "stress_results")
+known <- summarize_stress(fixture)
+assert(known$attempted == 3 && known$plrd_successful == 2 &&
+         known$llr_successful == 3 && known$paired_n == 2,
+       "Failure or common-success denominators are incorrect.")
+assert(known$plrd_coverage == .5 && known$llr_coverage == 1,
+       "Coverage does not use each method's successful intervals.")
+assert(abs(known$mse_ratio - .25) < 1e-12,
+       "Expected the paired MSE ratio, not the RMSE ratio.")
+fixture$raw$status[fixture$raw$method == "plrd"] <- "fit_error"
+assert(is.na(summarize_stress(fixture)$mse_ratio), "Empty paired set must give NA.")
+fixture$raw <- fixture_raw
+fixture$raw$estimate[fixture$raw$method == "llr"] <- 0
+assert(is.na(summarize_stress(fixture)$mse_ratio), "Zero LLR MSE must give NA.")
 
 # Legal dots in method/scenario names must not merge distinct summary groups.
 dotted <- spec; dotted$scenario_id <- c("a.b", "a")
-collision <- run_stress(dotted, list(c = mock, b.c = mock), reps = 1L, progress = FALSE)
-assert(nrow(summarize_stress(collision, "c")) == 4L, "Summary keys collided.")
+collision <- run_stress(dotted, list(plrd = mock, llr = mock), reps = 1L, progress = FALSE)
+assert(nrow(summarize_stress(collision)) == 2L, "Summary keys collided.")
 cat(sprintf("Harness checks passed: %d SPEC scenarios, truth/RNG/support/variance/failure checks.\n", nrow(SPEC)))

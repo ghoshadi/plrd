@@ -108,18 +108,16 @@ stress_valid_fit <- function(fit) {
     (is.null(fit$diagnostics) || is.list(fit$diagnostics))
 }
 
-run_stress <- function(spec = SPEC,
-                       methods = METHODS[c("plrd", "rdrobust", "RDHonest")],
-                       reps = 100L, seed = 2026L, level = .95,
+run_stress <- function(spec = SPEC, methods = METHODS,
+                       reps = 100L, seed = 2026L,
                        checkout = STRESS_REPO, install_checkout = TRUE,
                        library = file.path(tempdir(), "plrd-stress-library"),
                        output_dir = NULL, progress = interactive()) {
   validate_stress_spec(spec)
   stress_check_n(reps)
+  level <- .95
   if (length(seed) != 1L || !is.finite(seed) || seed != floor(seed) || seed < 0 ||
       seed > .Machine$integer.max) stop("'seed' must be a nonnegative integer.")
-  if (length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1)
-    stop("'level' must be strictly between zero and one.")
   if (!length(methods) || is.null(names(methods)) || any(!nzchar(names(methods))) ||
       anyDuplicated(names(methods)) || !all(vapply(methods, is.function, TRUE)))
     stop("'methods' must be a nonempty list of uniquely named functions.")
@@ -238,37 +236,33 @@ run_stress <- function(spec = SPEC,
   structure(list(raw = raw, spec = spec, metadata = metadata), class = "stress_results")
 }
 
-summarize_stress <- function(results, baseline = "rdrobust") {
+# One comparison per scenario. The MSE ratio uses the same successful draws
+# for both estimators; coverage uses each estimator's successful intervals.
+summarize_stress <- function(results) {
   if (!inherits(results, "stress_results")) stop("Expected run_stress() results.")
   raw <- results$raw
-  groups <- split(seq_len(nrow(raw)), interaction(
-    match(raw$scenario_id, unique(raw$scenario_id)),
-    match(raw$method, unique(raw$method)), drop = TRUE))
-  summary <- lapply(groups, function(idx) {
-    z <- raw[idx, , drop = FALSE]; ok <- z$status == "ok"
-    n_ok <- sum(ok)
-    covered <- ok & z$lower <= z$truth & z$truth <= z$upper
-    coverage <- if (n_ok) sum(covered) / n_ok else NA_real_
-    point_error <- z$estimate[ok] - z$truth[ok]
-    b <- raw[raw$scenario_id == z$scenario_id[1L] & raw$method == baseline &
-               raw$status == "ok", , drop = FALSE]
-    paired <- merge(z[ok, c("replication", "estimate", "truth")],
-                    b[, c("replication", "estimate")], by = "replication", suffixes = c("", "_baseline"))
-    denominator <- if (nrow(paired)) sqrt(mean((paired$estimate_baseline - paired$truth)^2)) else NA_real_
-    ratio <- if (nrow(paired) && is.finite(denominator) && denominator > 0)
-      sqrt(mean((paired$estimate - paired$truth)^2)) / denominator else NA_real_
-    data.frame(scenario_id = z$scenario_id[1L], method = z$method[1L],
-      attempted = nrow(z), successful = n_ok, failed = sum(!ok),
-      coverage = coverage,
-      coverage_mcse = if (n_ok) sqrt(coverage * (1 - coverage) / n_ok) else NA_real_,
-      covered_and_returned = sum(covered) / nrow(z),
-      rmse = if (n_ok) sqrt(mean(point_error^2)) else NA_real_,
-      bias = if (n_ok) mean(point_error) else NA_real_,
-      mean_width = if (n_ok) mean(z$upper[ok] - z$lower[ok]) else NA_real_,
-      unbounded = sum(ok & (!is.finite(z$lower) | !is.finite(z$upper))),
-      mean_seconds = if (any(!is.na(z$elapsed))) mean(z$elapsed, na.rm = TRUE) else NA_real_,
-      baseline = baseline, paired_n = nrow(paired), paired_rmse_ratio = ratio,
-      stringsAsFactors = FALSE)
+  if (!all(c("plrd", "llr") %in% raw$method))
+    stop("Summary requires results for both 'plrd' and 'llr'.")
+  summary <- lapply(unique(raw$scenario_id), function(id) {
+    z <- raw[raw$scenario_id == id, , drop = FALSE]
+    p <- z[z$method == "plrd", , drop = FALSE]
+    l <- z[z$method == "llr", , drop = FALSE]
+    if (anyDuplicated(p$replication) || anyDuplicated(l$replication) ||
+        !setequal(p$replication, l$replication))
+      stop("Expected one result per replication for each method in ", id)
+    p_ok <- p$status == "ok"; l_ok <- l$status == "ok"
+    coverage <- function(a, ok) if (any(ok))
+      mean(a$lower[ok] <= a$truth[ok] & a$truth[ok] <= a$upper[ok]) else NA_real_
+    paired <- merge(p[p_ok, c("replication", "estimate", "truth")],
+                    l[l_ok, c("replication", "estimate")], by = "replication",
+                    suffixes = c("_plrd", "_llr"))
+    llr_mse <- if (nrow(paired)) mean((paired$estimate_llr - paired$truth)^2) else NA_real_
+    ratio <- if (nrow(paired) && is.finite(llr_mse) && llr_mse > 0)
+      mean((paired$estimate_plrd - paired$truth)^2) / llr_mse else NA_real_
+    data.frame(scenario_id = id, attempted = nrow(p),
+      plrd_successful = sum(p_ok), llr_successful = sum(l_ok),
+      plrd_coverage = coverage(p, p_ok), llr_coverage = coverage(l, l_ok),
+      paired_n = nrow(paired), mse_ratio = ratio, stringsAsFactors = FALSE)
   })
   out <- do.call(rbind, summary); rownames(out) <- NULL
   out
