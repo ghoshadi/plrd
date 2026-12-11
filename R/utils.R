@@ -69,19 +69,15 @@ pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket){
       b = as.integer(cut(v, unique(stats::quantile(v, probs, names = FALSE)), include.lowest = TRUE))
     }
     counts = tabulate(match(b, sort(unique(b))))
-    if(length(counts) >= 8 && any(counts < 10)){
-      # Close adjacent groups as soon as they reach 10, retaining as many bins as possible.
-      merged = integer(length(counts))
-      group = 1L; size = 0L
-      for(j in seq_along(counts)){
-        merged[j] = group
-        size = size + counts[j]
-        if(size >= 10){
-          group = group + 1L; size = 0L
-        }
-      }
-      if(size > 0) merged[merged == group] = group - 1L
-      b = merged[match(b, sort(unique(b)))]
+    while(length(counts) >= 8 && any(counts < 10)){
+      # Merge the first undersized bin with the next, or the previous bin at the end.
+      small.bin = which(counts < 10)[1]
+      neighbor = if(small.bin < length(counts)) small.bin + 1L else small.bin - 1L
+      labels = sort(unique(b))
+      b[b == labels[small.bin]] = labels[neighbor]
+
+      # Renumber the remaining bins and update their sizes after each merge.
+      b = match(b, sort(unique(b)))
       counts = tabulate(b)
     }
     if(length(counts) < 8 || any(counts < 10)){
