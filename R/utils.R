@@ -181,14 +181,17 @@ pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket, clusters 
     pvalue = curvature_wald_pvalue(b, V, test, clusters[keep])
   }
 
-  diff.curvatures = if(pvalue > signif.curvature) cubic.differs else bias_aware_pretest(y, xc, signif.curvature, num.bucket, clusters)
+  # The bias-aware fallback uses its own significance level, independent of
+  # the cubic Wald and goodness-of-fit comparisons above.
+  diff.curvatures = if(pvalue > signif.curvature) cubic.differs else
+    bias_aware_pretest(y, xc, num.bucket = num.bucket, clusters = clusters)
   list(diff.curvatures = diff.curvatures, separate.cubics = diff.curvatures || cubic.differs)
 }
 
 # Bias-aware test that the second derivatives on the two sides of the threshold are equal. The weights
 # estimate their difference with the smallest worst-case MSE when the third derivative on each side is
 # bounded as in get.Lipschitz.constant; returns TRUE when the test rejects at the given level.
-bias_aware_pretest <- function(y, xc, level, num.bucket, clusters = NULL){
+bias_aware_pretest <- function(y, xc, level = 0.1, num.bucket, clusters = NULL){
   # third-derivative bound on each side and residual variance, from separate cubic fits
   w = xc >= 0
   left = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = !w)

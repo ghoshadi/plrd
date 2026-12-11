@@ -94,10 +94,13 @@ test_that("the goodness-of-fit branch passes cluster labels to the bias-aware fa
     calls <<- calls + 1L
     if(calls == 1L) 1 else 0
   }
-  probe.env$bias_aware_pretest = function(y, xc, level, num.bucket, clusters) {
+  fallback = bias_aware_pretest
+  body(fallback) = quote({
     seen <<- clusters
     FALSE
-  }
+  })
+  environment(fallback) = environment()
+  probe.env$bias_aware_pretest = fallback
   probe = pretest_for_diff_curv
   environment(probe) = probe.env
   expect_identical(probe(y, x, .001, 400, groups)$diff.curvatures, FALSE)
