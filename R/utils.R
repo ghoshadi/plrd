@@ -438,6 +438,8 @@ fit_constrained_spline = function(y, x, w, spline.df, B, diff.curvatures) {
 #' Computes per-side distances from the threshold spanning the cumulative
 #' absolute plrd weight mass up to (but not exceeding) the target share.
 #' Treats the two sides independently which results in an asymmetric window.
+#' Equal distances are kept together. If the nearest distance already exceeds
+#' the target share, that distance is used; a share of one includes all nonzero weights.
 #'
 #' @param x plrd object
 #' @param percentage.cumulative.weights Share of cumulative absolute weights to retain on each side.
@@ -445,23 +447,31 @@ fit_constrained_spline = function(y, x, w, spline.df, B, diff.curvatures) {
 #' @keywords internal
 #' @noRd
 find_weight_window <- function(x, percentage.cumulative.weights = 0.99) {
-  if (percentage.cumulative.weights <= 0 || percentage.cumulative.weights > 1) {
+  if (length(percentage.cumulative.weights) != 1 ||
+      !is.finite(percentage.cumulative.weights) ||
+      percentage.cumulative.weights <= 0 || percentage.cumulative.weights > 1) {
     stop("`percentage.cumulative.weights` must be in (0, 1].")
   }
-  xs0 <- x$gamma.fun.0[[1]]; gs0 <- x$gamma.fun.0[[2]]  # below
-  xs1 <- x$gamma.fun.1[[1]]; gs1 <- x$gamma.fun.1[[2]]  # above
 
-  # Find farthest point still below target percentage (else nearest)
-  weight_quantile_distance <- function(xs, gs) {
-    ord <- order(abs(xs - x$threshold))
-    cum <- cumsum(abs(gs[ord])) / sum(abs(gs))
-    idx <- which(cum < percentage.cumulative.weights)
+  # Use final observation weights, keeping all observations at a distance together.
+  weight_quantile_distance <- function(side) {
+    keep <- side & x$gamma != 0
+    distance <- abs(x$X[keep] - x$threshold)
+    mass <- abs(x$gamma[keep])
+    if (!length(distance)) stop("No nonzero weights on one side of the threshold.")
+    ord <- order(distance)
+    distance <- distance[ord]
+    last <- !duplicated(distance, fromLast = TRUE)
+    cumulative <- cumsum(mass[ord])[last]
+    distance <- distance[last]
+    cum <- cumulative / utils::tail(cumulative, 1)
+    idx <- which(cum <= percentage.cumulative.weights)
     i   <- if (length(idx)) idx[length(idx)] else 1
-    abs(xs[ord][i] - x$threshold)
+    distance[i]
   }
 
-  l_below <- weight_quantile_distance(xs0, gs0)
-  l_above <- weight_quantile_distance(xs1, gs1)
+  l_below <- weight_quantile_distance(x$X < x$threshold)
+  l_above <- weight_quantile_distance(x$X >= x$threshold)
 
   list(
     l_below = l_below,
@@ -577,7 +587,10 @@ draw_tau_brace <- function(threshold, fit, tau.hat,
 #' @param percentage.cumulative.weights Percentage of cumulative absolute PLRD
 #' weight mass used to determine the displayed window on each side of the
 #' threshold. The default is 0.99, providing a visual approximation to the
-#' estimator's effective support.
+#' estimator's effective support. The window uses final observation weights and
+#' includes the farthest whole distance group whose cumulative share does not
+#' exceed this value, or the nearest group if none qualifies. A value of one
+#' includes all nonzero-weight observations.
 #' @param spline.df Degrees of freedom of the natural spline used to plot a
 #' representative member of the data-driven function class, constrained to
 #' satisfy the smoothness condition of PLRD.
@@ -590,44 +603,47 @@ draw_tau_brace <- function(threshold, fit, tau.hat,
 #' vectors of length two to customize the two sides of the threshold separately.
 #' @return A list of plot coordinates for the main plot and the weight plot,
 #' including the upper and lower bounds of the window containing the specified
-#' percentage of cumulative absolute weights.
+#' percentage of cumulative absolute weights. The main plot coordinates are empty
+#' for \code{type = "weights"}, which does not fit the outcome spline.
 #' @export
 plot.plrd = function(x,
                      type = "default",
                      percentage.cumulative.weights = .99,
                      spline.df = 3,
                      annotate.tau = FALSE, ...) {
+  if (length(type) != 1 || is.na(type) ||
+      !type %in% c("default", "weights", "combined")) {
+    stop("Please select plot type among 'default', 'weights', or 'combined'.")
+  }
   op <- graphics::par(no.readonly = TRUE)
   on.exit(graphics::par(op), add = TRUE) # restore par
   on.exit(graphics::layout(1), add = TRUE) # reset layout to 1 panel
   threshold <- x$threshold
   ge.threshold <- as.numeric(x$X >= threshold)
-  full_df = data.frame(Xc = (x$X - threshold),
-                       Y0 = (x$Y - x$tau.hat * ge.threshold),
-                       ge.threshold  = ge.threshold)
-
-  # Fit spline satisfying the smoothness restriction used by plrd
-  fit = fit_constrained_spline(
-    y = full_df$Y0,
-    x = full_df$Xc,
-    w = full_df$ge.threshold,
-    spline.df = spline.df,
-    B = x$Lipschitz.constant,
-    diff.curvatures = x$diff.curvatures
-  )
 
   # Window [x_lo, x_hi] holding the specified share of cumulative absolute weights on each side
   windows.effective.support  = find_weight_window(x, percentage.cumulative.weights)
   x_lo = threshold - windows.effective.support$l_below
   x_hi = threshold + windows.effective.support$l_above
 
-  # Fitted curves on a grid inside the window
-  step = min(threshold - x_lo, x_hi - threshold) / 200
-  xx_left  = seq(x_lo, threshold, by = step)
-  xx_right = seq(threshold, x_hi, by = step)
+  xx_left = xx_right = yy_left = yy_right = numeric(0)
+  if (type != "weights") {
+    # Only fit the outcome spline when its curves will be drawn.
+    fit = fit_constrained_spline(
+      y = x$Y - x$tau.hat * ge.threshold,
+      x = x$X - threshold,
+      w = ge.threshold,
+      spline.df = spline.df,
+      B = x$Lipschitz.constant,
+      diff.curvatures = x$diff.curvatures
+    )
 
-  yy_left  = fit$predict(xx_left - threshold, 0)
-  yy_right = fit$predict(xx_right - threshold, 1) + x$tau.hat
+    # Separate grids also support a zero-width window at the cutoff.
+    xx_left  = seq(x_lo, threshold, length.out = 201)
+    xx_right = seq(threshold, x_hi, length.out = 201)
+    yy_left  = fit$predict(xx_left - threshold, 0)
+    yy_right = fit$predict(xx_right - threshold, 1) + x$tau.hat
+  }
 
   # Weight coordinates
   xs0 <- x$gamma.fun.0[[1]]

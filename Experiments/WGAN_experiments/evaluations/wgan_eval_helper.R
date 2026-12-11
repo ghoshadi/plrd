@@ -49,7 +49,7 @@ fit_methods <- function(d, seed) {
 }
 
 metrics <- function(r, method, truth) {
-  z <- r[r$method == method & !is.na(r$estimate), ]
+  z <- r[r$method == method, ]
   values <- c(mean(z$lower <= truth & truth <= z$upper), mean(z$upper - z$lower), sqrt(mean((z$estimate - truth)^2)))
   setNames(values, paste(method, c("coverage", "width", "rmse"), sep = "_"))
 }

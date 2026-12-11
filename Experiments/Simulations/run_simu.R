@@ -7,6 +7,7 @@ file.arg <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRU
 here <- if (length(file.arg) > 0) dirname(normalizePath(file.arg)) else getwd()
 source(file.path(here, "simu_helper.R"))
 source(file.path(dirname(here), "ploptrdd.R"))
+source(file.path(dirname(here), "replication_validation.R"))
 
 n <- 500
 chunk <- 1000
@@ -67,7 +68,7 @@ run_setting <- function(k, reps, run = NULL) {
   do.call(rbind, lapply(seq(1, reps, by = chunk), function(a) {
     b <- min(a + chunk - 1, reps)
     file <- if (!is.null(run)) file.path(run, "output", sprintf("setting%d_reps%05d-%05d.csv", k, a, b))
-    if (!is.null(file) && file.exists(file)) return(read.csv(file))
+    if (!is.null(file) && file.exists(file)) return(read.csv(file, colClasses = c(error = "character")))
     r <- mclapply(a:b, one_rep, k = k, mc.cores = cores)
     r <- do.call(rbind, Map(function(x, i) if (is.data.frame(x)) x else lost_rep(i, k, x), r, a:b))
     if (!is.null(file)) {
@@ -82,7 +83,7 @@ run_setting <- function(k, reps, run = NULL) {
 
 metrics <- function(r, method) {
   truth <- settings[[r$setting[1] + 1]]$truth
-  z <- r[r$method == method & !is.na(r$estimate), ]
+  z <- r[r$method == method, ]
   values <- c(mean(z$lower <= truth & truth <= z$upper), mean(z$upper - z$lower), sqrt(mean((z$estimate - truth)^2)))
   setNames(values, paste(method, c("coverage", "width", "rmse"), sep = "_"))
 }
@@ -99,7 +100,7 @@ if (tables.mode) {
   run <- args[2]
   reps <- as.integer(args[3])
   files <- list.files(file.path(run, "output"), pattern = "^setting[0-4]_reps.*\\.csv$", full.names = TRUE)
-  all <- do.call(rbind, lapply(files, read.csv))
+  all <- do.call(rbind, lapply(files, read.csv, colClasses = c(error = "character")))
   results <- split(all, all$setting)
 } else {
   reps <- if (length(args) >= 1) as.integer(args[1]) else 100
@@ -109,14 +110,10 @@ if (tables.mode) {
   results <- lapply(ks, run_setting, reps = reps, run = run)
 }
 
-complete <- TRUE
+validate_replications(do.call(rbind, results), "setting", if (tables.mode) 0:4 else ks, reps, methods)
 for (r in results) {
   got <- length(unique(r$rep))
-  failed <- tapply(is.na(r$estimate), factor(r$method, methods), sum)
-  failed <- failed[failed > 0]
-  fails <- if (length(failed) > 0) paste0(", failed fits: ", paste(names(failed), failed, collapse = ", ")) else ""
-  cat(sprintf("%s: %d of %d reps%s\n", settings[[r$setting[1] + 1]]$name, got, reps, fails))
-  complete <- complete && got == reps
+  cat(sprintf("%s: %d of %d reps\n", settings[[r$setting[1] + 1]]$name, got, reps))
 }
 main <- make_table(results, methods.main)
 main$diff.curv <- vapply(results, function(r) mean(r$diff.curv[r$method == "plrd"], na.rm = TRUE), 0)
@@ -129,5 +126,4 @@ print(ablation, digits = 3)
 if (tables.mode) {
   write.csv(main, file.path(run, "simu_table_main.csv"), row.names = FALSE)
   write.csv(ablation, file.path(run, "simu_table_ablation.csv"), row.names = FALSE)
-  if (!complete || length(results) < 5) quit(status = 1)
 }

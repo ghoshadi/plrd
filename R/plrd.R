@@ -7,7 +7,8 @@
 #' @param X The running variable.
 #' @param threshold Sharp Regression Discontinuity threshold "c" at which CATE is to be estimated.
 #' @param max.window A reasonable window for estimating the Lipschitz bound on curvature accurately. Default is the whole range.
-#' @param W The treatment indicator. Currently plrd only supports sharp RDD, hence W is set as NULL by default.
+#' @param W The treatment indicator. Only sharp RD is supported for now, so supplied
+#' indicators must match `X >= threshold` or execution halts. Default is NULL.
 #' @param Lipschitz.constant A Lipschitz bound for the second derivative of mu_w(x) = E(Y(w) | X = x).
 #' @param sigma.sq An estimate of the homoskedastic variance of Y conditional on X.
 #' @param alpha Coverage probability of confidence intervals.
@@ -71,8 +72,16 @@ plrd <- function (Y, X, threshold, W = NULL,
     stop("Threshold must be within the range of the running variable.")
   }
 
+  if(!is.null(W)){
+    W = as.vector(W)
+    if(length(W) != length(X) || !(is.numeric(W) || is.logical(W)) ||
+       anyNA(W) || any(W != as.integer(X >= threshold))){
+      stop("Only sharp RD is supported for now: W must match X >= threshold.")
+    }
+  }
+  W = as.integer(X >= threshold)
+
   if(sum(X == threshold) > 0){
-    X[X == threshold] = threshold + 1e-6
     message("Detected observations with running variable equal to the threshold; assigning them to the treated group.")
   }
 
@@ -82,14 +91,7 @@ plrd <- function (Y, X, threshold, W = NULL,
   }
   X.orig = X; Y.orig = Y
   eff.indices = which(abs(X - threshold) <= max.window)
-  X = X[eff.indices]; Y = Y[eff.indices]
-
-  # Computing W for sharp RDD (unless user is providing the treatment indicators):
-  if(is.null(W)){
-    W = as.integer(X>=threshold)
-  } else {
-    W.orig = W; W = W[eff.indices]
-  }
+  X = X[eff.indices]; Y = Y[eff.indices]; W = W[eff.indices]
 
   # Determining whether different curvatures should be used before and after the threshold
   Xc = X - threshold

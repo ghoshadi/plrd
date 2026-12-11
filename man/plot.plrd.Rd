@@ -22,7 +22,10 @@ or \code{"combined"}.}
 \item{percentage.cumulative.weights}{Percentage of cumulative absolute PLRD
 weight mass used to determine the displayed window on each side of the
 threshold. The default is 0.99, providing a visual approximation to the
-estimator's effective support.}
+estimator's effective support. The window uses final observation weights and
+includes the farthest whole distance group whose cumulative share does not
+exceed this value, or the nearest group if none qualifies. A value of one
+includes all nonzero-weight observations.}
 
 \item{spline.df}{Degrees of freedom of the natural spline used to plot a
 representative member of the data-driven function class, constrained to
@@ -40,7 +43,8 @@ vectors of length two to customize the two sides of the threshold separately.}
 \value{
 A list of plot coordinates for the main plot and the weight plot,
 including the upper and lower bounds of the window containing the specified
-percentage of cumulative absolute weights.
+percentage of cumulative absolute weights. The main plot coordinates are empty
+for \code{type = "weights"}, which does not fit the outcome spline.
 }
 \description{
 We offer three plot types: "default", "weights", and "combined". These plots
