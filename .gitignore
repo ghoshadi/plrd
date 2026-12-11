@@ -6,3 +6,4 @@
 .quarto
 docs/
 *.sh
+tests/stress-test/results/

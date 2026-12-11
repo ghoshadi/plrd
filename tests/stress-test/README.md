@@ -1,0 +1,216 @@
+# Sharp RD stress tests
+
+This is an opt-in research harness for the existing `plrd` package. All data are
+generated in R; no datasets, trained models, downloads, or extra generator
+packages are needed. Each DGP function has literature citations immediately
+above its definition. `SPEC` records the source and the parameter choices.
+
+The harness is excluded from package builds and ordinary `R CMD check` runs.
+Sourcing `load.R` defines functions and constructs a dataframe; it does not draw
+data, install packages, or run simulations. A full catalogue run is intentionally
+expensive. Start with a subset and a small replication count.
+
+## Quick start
+
+Start a fresh R session in the repository root:
+
+```r
+source("tests/stress-test/load.R")
+
+# The PLRD paper's exact pure-noise setting and two illustrative comparisons.
+ids <- c("plrd_pure_noise_n500", "cct2014_lee_500",
+         "support_10_500_ak_spline")
+spec <- SPEC[match(ids, SPEC$scenario_id), , drop = FALSE]
+results <- run_stress(spec, reps = 100, seed = 2026)
+summarize_stress(results, baseline = "rdrobust")
+```
+
+The default methods are PLRD, robust bias-corrected `rdrobust`, and `RDHonest`.
+The latter two are optional packages: install them separately or select fewer
+methods. They are not added to the package's dependencies.
+
+By default, the executor installs **this checkout** into an isolated temporary
+library before loading PLRD. It refuses to mix that build with a different PLRD
+namespace already loaded in the session. This avoids accidentally measuring an
+older installed package. The run manifest records the tested source-file hashes,
+package versions and paths, Git commit/status, and session information. Pass
+`checkout` and `library` to select a different source tree and isolated library.
+`install_checkout = FALSE` explicitly opts into testing already installed code.
+
+```r
+# Generators and custom methods can be used without PLRD or either baseline.
+d <- dgp_pure_noise(500)
+small <- run_stress(spec, methods = METHODS["plrd"], reps = 10)
+
+# Save a manifest and one RDS result file after each completed scenario.
+# Use a fresh directory for each run; existing manifests are not overwritten.
+results <- run_stress(spec, reps = 1000,
+                      output_dir = "tests/stress-test/results/run-001")
+saveRDS(results, "tests/stress-test/results/run-001/combined.rds")
+```
+
+Per-scenario files are checkpoints for inspection, not an automatic resume
+mechanism. Failed fits are retained; incomplete scenarios must be rerun.
+
+## Generator catalogue
+
+One file covers each mathematical family, rather than copying a generator for
+every paper that reused it. Full author/title/source citations and coefficient
+caveats are in the comments above the functions.
+
+| File | Functions and designs |
+| --- | --- |
+| `polynomial.R` | `dgp_pure_noise()`: exact PLRD setting 0, uniform score and independent standard-normal outcome. `dgp_polynomial()`: source-specific IK/CCT/Arai-Ichimura/Branson/Pei/Wu/Hinne/Fang/PLRD profiles, including bandwidth-snooping reuse. `dgp_long_rooklyn()`: all five published synthetic designs, including the quadratic math-score calibration. |
+| `armstrong_kolesar.R` | `dgp_ak2018()`: native RD simulations from Supplement C.2, three odd quadratic splines and a zero function. Noise inputs are **variances** as printed in that source. |
+| `kolesar_rothe.R` | `dgp_kr2018()`: synthetic finite grids, linear/sine/cosine means, including five locations on each side. |
+| `imbens_wager.R` | `dgp_iw2019()`: published one-dimensional score populations paired with explicitly new outcome functions. `dgp_iw2019_example()`: authors' 42-location software example. |
+| `eckles_et_al.R` | `dgp_eckles_binomial()` and `dgp_eckles_continuous()`: the published binomial and continuous-noise experiments. |
+| `isotonic.R` | `dgp_isotonic()`: Babii-Kumar's eight beta-score/mean configurations, with homoskedastic and heteroskedastic errors. |
+| `heavy_tails.R` | `dgp_sales_hansen()` and `dgp_sales_hansen_shapes()`: normal/t3 errors, heterogeneous effects, linear/antisymmetric/sine curves. Sample versus population standardization is explicit. |
+| `ccft_covariates.R` | `dgp_ccft()`: CCFT, Arai-Otsu-Seo and Ma-Yu variants. `dgp_kreiss_rothe()`: its distinct joint Gaussian covariate/error system. |
+| `froelich_huber.R` | `dgp_froelich_huber()`: sharp design with quadratic covariates, balanced or deliberately discontinuous. |
+| `chib_greenberg_simoni.R` | `dgp_cgs()`: nonlinear scalar covariate, normal-mixture errors and unequal side scales. |
+| `clustered.R` | `dgp_clustered()`: shared cluster scores and random-effects errors, five mean profiles. |
+| `donut.R` | `dgp_donut()`: hypothetical smooth outcome plus local contamination, optional trimming. |
+| `support_variance_stress.R` | `dgp_support_variance()`: new support, cutoff-gap, mass-imbalance, cutoff-atom, and extreme-variance extensions. |
+
+The original BART/CATE calibration exercises, subgroup-pooling studies,
+multi-score treatment-feedback studies, empirical resampling, WGAN designs,
+and fuzzy designs are outside this initial sharp, scalar-target catalogue.
+Ma-Sasaki-Yu's quantile/kink study is cited on the common covariate engine;
+there is no separate claim to reproduce those estimands here.
+
+## SPEC and provenance
+
+`SPEC` is a base-R dataframe with these columns:
+
+- `scenario_id`: persistent descriptive name, also safe as a result filename.
+- `generator`, `n`, `args`: function name, requested draw count, named argument
+  list. Unspecified arguments use the documented generator defaults.
+- `suite`: `literature`, `support`, `variance`, `iw_pairings`, or `dependence`.
+- `origin`: `literature`, `software_example`, `adaptation`, or `extension`.
+- `source`, `source_url`, `source_location`, `notes`: provenance and caveats.
+- `paper_reps`: the original replication count when verified. `run_stress(reps=)`
+  controls the actual run; missing historical counts are left as `NA`.
+- `validity`: `standard`, `dependence`, or `identification_violation`.
+- `rng_id`: catalogue RNG-stream integer. Preserve it when filtering/reordering
+  rows and give newly added scenarios unused integers.
+
+`literature` identifies source equations and settings, not a claim to recreate
+the paper's complete estimator comparison. Some papers reuse identical shapes;
+those rows must not be interpreted as independent evidence about design breadth.
+Coefficient variants stay distinct. For example:
+
+- Ludwig-Miller coefficients differ across papers. Branson's reported Ludwig
+  effect conflicts with the canonical coefficient jump; that row is an adaptation.
+- The Arai-Otsu-Seo printed covariate polynomial repeats an `x^5` term. Its named
+  profile preserves the printed equation and records the issue. A CCFT variant
+  is available separately.
+- CCFT's covariate mean at zero contributes to its exact marginal RD target;
+  it is not the same target as Kreiß-Rothe's zero-mean covariate design.
+- Imbens-Wager Figures 1-2 compare weights and worst-case conditional MSE;
+  they do not specify an outcome Monte Carlo DGP. Every outcome pairing is
+  an extension. Their fixed random score population stays fixed across
+  replications. `n_mode="pretrim"` preserves the source's pre-trimming draw count;
+  `n_mode="retained"` is a conditional-distribution adaptation.
+- Eckles et al.'s binomial `trials=K` gives **K+1 theoretical locations**, not K.
+  Working noise models used by the NIR estimator are not extra DGPs.
+
+## Support and variance sweeps
+
+```r
+support_spec <- SPEC[SPEC$suite == "support", , drop = FALSE]
+variance_spec <- SPEC[SPEC$suite == "variance", , drop = FALSE]
+literature_spec <- SPEC[SPEC$origin == "literature" &
+                        SPEC$validity == "standard", , drop = FALSE]
+```
+
+New support scenarios use 4, 6, 8, **10**, 12, 16, 20, 30, 50, 100, or 200
+total population locations, crossing sample size with linear and spline means.
+Additional slices vary the nearest-cutoff gap, side probabilities, and exact
+cutoff atoms. Balanced sampling rounds expected cell counts; rare locations can
+still be empty. The returned sample diagnostics always measure realized support.
+
+Variance sweeps use population-normalized side jumps in both directions,
+cutoff spikes, and cutoff dips, with requested max/min variance ratios from
+1 to 1,000,000. Normalization uses the known population distribution rather
+than the realized sample, keeping average noise variance fixed. Degenerate
+choices with no mass in a designated region cannot realize the requested ratio;
+the generator reports the population variance and actual conditional variances.
+
+Discrete-support targets are defined by the DGP's specified underlying response
+functions at the cutoff. Sparse fixed support can leave the target only partially
+identified under smoothness restrictions. This is distinct from fitting errors.
+Ten locations are not a universal failure threshold: compare means, gaps, masses,
+sample sizes and realized support before deriving a package safeguard.
+
+No DGP jitters cutoff atoms. PLRD itself currently moves exact-cutoff observations
+slightly to the right; the raw diagnostics retain the original scores. Internal
+PLRD fold assignments are not returned by the package and are not reconstructed
+by this harness.
+
+## Return values and estimator adapters
+
+Every generator returns `X`, `Y`, optional matrix `Z`, sharp treatment `W`,
+`threshold`, exact scalar target `tau`, `oracle`, and `metadata`. For ordinary
+profiles `n` is the number of observations; trimming can reduce the returned
+length. Noise arguments ending in `_sd` mean SD; `_variance` means variance.
+
+The executor strips `tau` and `oracle` before calling methods. Current PLRD is
+unadjusted because it has no covariate argument; `W` is treatment, not covariates.
+The optional `rdrobust_covariates` adapter is separately named. No oracle
+smoothness or variance is supplied to the default estimators.
+
+Custom adapters accept `(d, level, seed)` and return:
+
+```r
+list(estimate = ..., lower = ..., upper = ..., diagnostics = list())
+```
+
+Set `attr(adapter, "package")` for optional dependency checks. The confidence
+level is translated to PLRD's `alpha=level`, rdrobust's percentage scale, and
+RDHonest's `alpha=1-level`. The default PLRD adapter supplies a reproducible
+per-replication sample-split seed; it does not change spline or support settings.
+
+`run_stress()` returns `raw`, `spec`, and `metadata`. `raw` has exactly one row
+per attempted scenario/replication/method, with estimates, bounds, truth, timing,
+warnings/messages/errors, and status (`ok`, `generation_error`, `fit_error`,
+`invalid_result`). List-columns contain sample diagnostics, compact DGP metadata,
+and method diagnostics. Support counts/distances and cutoff mass are recorded;
+method diagnostics include selected-window support when available and PLRD's
+weight concentration, SE, bias bound, and curvature decision.
+
+RNG uses L'Ecuyer scenario streams and replication substreams. Data generation
+is independent of method order or selection. Each method starts from the same
+saved post-generation RNG state; the caller's RNG state is restored. Retain
+the saved SPEC and manifest to replay a run across catalogue revisions.
+
+`summarize_stress()` deliberately keeps metric policy small and explicit:
+
+- Coverage, RMSE, bias and width are conditional on successful returned results;
+  attempted/successful/failed counts accompany them.
+- `covered_and_returned` divides successful covering intervals by all attempts.
+  It is a return-and-coverage fraction, not ordinary CI coverage.
+- `coverage_mcse` is a binomial Monte Carlo SE; small pilot runs are not evidence
+  of nominal coverage.
+- Paired RMSE ratios use the common successful replications with the named
+  baseline, report `paired_n`, and are `NA` if no pair exists or baseline RMSE is zero.
+- Valid unbounded intervals remain valid and count in `unbounded`; malformed
+  results remain visible as failures. Warnings alone do not discard a fit.
+
+Dependence and identification-violation scenarios are separately labeled. For
+Frölich-Huber imbalance and donut contamination, `tau` remains the paper's
+direct/hypothetical target; metadata also records the observed unconditional
+jump. These are not ordinary iid valid-RD coverage benchmarks.
+
+## Validation
+
+```sh
+Rscript tests/stress-test/check.R
+```
+
+The deterministic checks exercise every SPEC row at a bounded valid sample size,
+exact PLRD pure-noise draws, analytic targets, ten-location support, cutoff atoms,
+extreme variance normalization, RNG replay, oracle separation, and failure and
+summary accounting. They use mock adapters and require no optional packages.
+Real-method pilot runs are separate; no test asserts stochastic coverage.
