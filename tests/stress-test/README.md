@@ -4,8 +4,9 @@ This is an opt-in research harness for the existing `plrd` package. All data are
 generated in R; no datasets, trained models, downloads, or extra generator
 packages are needed. Each DGP function has literature citations immediately
 above its definition. `SPEC` records the source and the parameter choices.
-It contains 504 scenarios that can potentially satisfy PLRD's automatic
-curvature-validation requirement from [PR #37](https://github.com/ghoshadi/plrd/pull/37).
+It contains 607 scenarios. PLRD uses a common curvature at the cutoff for
+settings with nominal `n <= 200`; larger settings use automatic curvature
+selection subject to [PR #37](https://github.com/ghoshadi/plrd/pull/37).
 
 The harness is excluded from package builds and ordinary `R CMD check` runs.
 Sourcing `load.R` defines functions and constructs a dataframe; it does not draw
@@ -100,6 +101,10 @@ against their RD targets without an extraneous outcome jump at the cutoff.
 - `scenario_id`: persistent descriptive name, also safe as a result filename.
 - `generator`, `n`, `args`: function name, requested draw count, named argument
   list. Unspecified arguments use the documented generator defaults.
+- `plrd_diff_curvatures`: PLRD's curvature choice, separate from DGP `args`.
+  `FALSE` requests `diff.curvatures = FALSE`; `NA` requests the automatic
+  `NULL` default. Custom specifications can also use `TRUE`. The catalogue uses
+  `FALSE` for nominal `n <= 200` and `NA` for larger settings.
 - `suite`: `literature`, `support`, `variance`, `iw_pairings`, or `dependence`.
 - `origin`: `literature`, `software_example`, `adaptation`, or `extension`.
 - `source`, `source_url`, `source_location`, `notes`: provenance and caveats.
@@ -110,14 +115,19 @@ against their RD targets without an extraneous outcome jump at the cutoff.
   rows and give newly added scenarios unused integers.
   Gaps reserve streams from removed scenarios so retained designs replay unchanged.
 
-The default PLRD adapter uses automatic curvature validation. This requires at
-least eight running-variable strata on each side, each containing at least ten
-observations. The catalogue omits 193 scenarios that cannot meet this requirement
-because their sample size or support is too small. The
-[exclusion inventory](spec-pr37-exclusions.md) lists every removed scenario and
-its original RNG ID. Retained scenarios preserve their parameters and RNG IDs.
-A retained design can still fail in an unlucky replication; the executor keeps
-that failure rather than redrawing data or bypassing PLRD's check.
+For every catalogue setting with nominal `n <= 200`, the PLRD adapter passes
+`diff.curvatures = FALSE`, including all 103 restored small-sample settings.
+This applies to 119 scenarios in total, including the 16 Babii-Kumar settings at
+`n = 200`. The choice comes from the SPEC row, not the realized or trimmed sample
+size. It does not change the LLR adapter.
+
+Larger settings retain automatic curvature validation, requiring at least eight
+running-variable strata per side with at least ten observations each. The
+catalogue omits 90 larger settings whose population support cannot meet that
+requirement. The [exclusion inventory](spec-pr37-exclusions.md) lists those
+settings and the restored groups. DGP parameters and original RNG IDs are
+preserved. An automatically selected design can still fail in an unlucky
+replication; the executor records that failure without redrawing data.
 
 `literature` identifies source equations and settings, not a claim to recreate
 the paper's complete estimator comparison. Some papers reuse identical shapes;
@@ -205,7 +215,8 @@ list(estimate = ..., lower = ..., upper = ..., diagnostics = list())
 Set `attr(adapter, "package")` for optional dependency checks. The confidence
 level is translated to PLRD's `alpha=level` and rdrobust's percentage scale.
 The executor fixes the level at .95. The PLRD adapter supplies a reproducible
-per-replication sample-split seed; it does not change spline or support settings.
+per-replication sample-split seed and the SPEC row's `plrd_diff_curvatures` choice;
+it does not change spline or support settings.
 
 `run_stress()` returns `raw`, `spec`, and `metadata`. `raw` has exactly one row
 per attempted scenario/replication/method, with estimates, bounds, truth, timing,
@@ -252,7 +263,8 @@ Rscript tests/stress-test/check.R
 The deterministic checks exercise every SPEC row at a bounded valid sample size,
 exact PLRD pure-noise draws, analytic targets, ten-location support, cutoff atoms,
 variance normalization at ratio 10, cluster-label validation and end-to-end
-alignment, RNG replay, oracle separation, and failure and summary accounting.
+alignment, per-scenario curvature-choice routing, RNG replay, oracle separation,
+and failure and summary accounting.
 The core checks use mock adapters and require no optional packages. When rdrobust
 is installed, an additional regression compares clustered LLR directly with its
 cluster-robust conventional CI, checks factor cluster labels, and verifies that

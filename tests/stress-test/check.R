@@ -17,8 +17,17 @@ assert(all(vapply(SPEC$args, is.list, TRUE)), "SPEC parameters are not lists.")
 assert(identical(names(METHODS), c("plrd", "llr")), "Unexpected default estimator.")
 assert(all(SPEC$validity %in% c("standard", "dependence")),
        "Cutoff identification violations must be excluded from coverage benchmarks.")
-assert(all(SPEC$n >= 160L),
-       "SPEC cannot supply PR #37's eight strata of ten observations on each side.")
+small_sample <- SPEC$n <= 200L
+assert(nrow(SPEC) == 607L && sum(small_sample) == 119L,
+       "Small-sample catalogue settings were not fully restored.")
+assert(all(!is.na(SPEC$plrd_diff_curvatures[small_sample]) &
+             !SPEC$plrd_diff_curvatures[small_sample]) &&
+         all(is.na(SPEC$plrd_diff_curvatures[!small_sample])),
+       "Catalogue curvature choices must be FALSE for n <= 200 and automatic otherwise.")
+assert(sum(grepl("^hinne2022_", SPEC$scenario_id)) == 72L &&
+         sum(SPEC$generator == "dgp_kr2018" & SPEC$n == 100L) == 27L &&
+         sum(SPEC$generator == "dgp_sales_hansen" & SPEC$n == 50L) == 4L,
+       "Previously excluded small-sample literature settings are missing.")
 
 # Exact reproduction of the PLRD repository's original pure-noise draw sequence.
 set.seed(17); expected_x <- runif(500, -1, 1); expected_y <- rnorm(500)
@@ -48,10 +57,11 @@ for (i in seq_len(nrow(SPEC))) {
          paste("Invalid generated sample:", SPEC$scenario_id[i]))
   assert(identical(d$W, as.integer(d$X >= d$threshold)), "Non-sharp assignment.")
   # Use the population support, not one draw's realized cells: chance failures
-  # remain part of the stress test, while structurally impossible designs do not.
+  # remain part of the stress test. The eight-strata rule only applies when
+  # the scenario requests automatic curvature selection.
   support <- d$metadata[["population_support"]]
   if (is.null(support)) support <- d$metadata[["support"]]
-  if (!is.null(support)) {
+  if (is.na(SPEC$plrd_diff_curvatures[i]) && !is.null(support)) {
     assert(length(unique(support[support < d$threshold])) >= 8L &&
              length(unique(support[support >= d$threshold])) >= 8L,
            paste("Population support cannot supply eight strata per side:", SPEC$scenario_id[i]))
@@ -139,6 +149,54 @@ assert(all(summary$plrd_coverage == 1 & summary$llr_coverage == 1),
 assert(all(summary$mse_ratio == 1), "Equal estimators must have MSE ratio one.")
 assert(!any(summary$clustered) && !any(summary$plrd_cluster_iou),
        "Unclustered comparisons were labeled as clustered.")
+
+# Exercise SPEC-to-adapter routing without an optional PLRD installation.
+# Replace only the package callee in a copy of the real adapter. The stub sees
+# the actual diff.curvatures argument constructed by that adapter.
+curvature_seen <- list()
+plrd_curvature_stub <- function(Y, X, threshold, alpha, seed, diff.curvatures = NULL) {
+  assert(length(X) == 20L && length(Y) == 20L, "Curvature fixture was not generated.")
+  curvature_seen[length(curvature_seen) + 1L] <<- list(diff.curvatures)
+  list(tau.hat = 0, ci.lower = -1, ci.upper = 1, sampling.se = 1, max.bias = 0,
+       Lipschitz.constant = 1, diff.curvatures = diff.curvatures,
+       gamma = rep(1 / length(X), length(X)))
+}
+replace_plrd_callee <- function(expr) {
+  if (identical(expr, quote(plrd::plrd))) return(quote(plrd_curvature_stub))
+  if (is.call(expr)) return(as.call(lapply(expr, replace_plrd_callee)))
+  expr
+}
+curvature_adapter <- stress_method_plrd
+body(curvature_adapter) <- replace_plrd_callee(body(curvature_adapter))
+attr(curvature_adapter, "package") <- NULL
+dgp_short_curvature_fixture <- function(n) {
+  stress_check_n(n)
+  stress_sample(seq(-1, 1, length.out = 20L), rep(0, 20L))
+}
+curvature_spec <- SPEC[rep(1L, 3L), , drop = FALSE]
+curvature_spec$scenario_id <- c("curvature_false", "curvature_automatic", "curvature_true")
+curvature_spec$rng_id <- 1:3
+curvature_spec$n <- c(200L, 201L, 202L)
+curvature_spec$generator <- "dgp_short_curvature_fixture"
+curvature_spec$args <- I(rep(list(list()), 3L))
+curvature_spec$plrd_diff_curvatures <- c(FALSE, NA, TRUE)
+curvature_run <- run_stress(curvature_spec, list(plrd = curvature_adapter),
+                            reps = 1L, progress = FALSE)
+assert(all(curvature_run$raw$status == "ok") &&
+         identical(curvature_seen, list(FALSE, NULL, TRUE)),
+       "SPEC curvature choices did not reach PLRD or were inferred from realized sample size.")
+requested <- vapply(curvature_run$raw$fit_diagnostics,
+                    function(x) x$diff_curvatures_requested, NA)
+assert(identical(requested, c(FALSE, NA, TRUE)), "Requested curvature modes were not recorded.")
+
+# Older/custom SPECs without the optional column keep PLRD's NULL default.
+curvature_legacy <- curvature_spec[2L, , drop = FALSE]
+curvature_legacy$plrd_diff_curvatures <- NULL
+legacy_run <- run_stress(curvature_legacy, list(plrd = curvature_adapter),
+                         reps = 1L, progress = FALSE)
+assert(identical(legacy_run$raw$status, "ok") &&
+         length(curvature_seen) == 4L && is.null(curvature_seen[[4L]]),
+       "A SPEC without a curvature override did not retain automatic selection.")
 
 # Both methods must receive exactly the generated row-aligned cluster vector.
 # The labels cannot be reconstructed merely from repeated score values.

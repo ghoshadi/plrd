@@ -14,7 +14,9 @@ make_stress_spec <- function() {
     row <- data.frame(scenario_id = id, generator = generator, n = as.integer(n),
       suite = suite, origin = origin, source = source, source_location = location,
       source_url = url, paper_reps = as.integer(paper_reps), validity = validity,
-      notes = notes, rng_id = next_rng_id, stringsAsFactors = FALSE)
+      notes = notes, rng_id = next_rng_id,
+      plrd_diff_curvatures = if (n <= 200L) FALSE else NA,
+      stringsAsFactors = FALSE)
     row$args <- I(list(args))
     rows[[length(rows) + 1L]] <<- row
   }
@@ -65,8 +67,12 @@ make_stress_spec <- function() {
   poly("wu2022", c("wu_common_quintic", "wu_piecewise_quintic", "wu_cubic"), c(300L, 500L),
        "Wu (2021/2022 WP)", "https://arxiv.org/abs/2110.00921",
        "Section 6.1, sharp branch; source-specific quintic coefficients", 300L)
-  # Hinne's 72 n=100 settings cannot supply 80 observations on each side.
-  retire(72L)
+  for (p in c("hinne_linear", "quad", "cubic", "hinne_lee", "cate1", "cate2", "hinne_ludwig", "hinne_curvature"))
+    for (effect in seq(0, 4, .5)) add(paste0("hinne2022_", p, "_d", effect),
+      "dgp_polynomial", 100L, list(profile = p, score = "uniform", noise_sd = 1, tau = effect),
+      source = "Hinne, Leeftink, van Gerven and Ambrogioni (2022)",
+      location = "Simulations, polynomial functions and effect-size configurations",
+      url = "https://doi.org/10.1371/journal.pone.0270310", paper_reps = 100L)
   for (p in c("L1", "LM1", "L2", "LM2", "J1")) for (n in c(500L, 5000L, 50000L))
     add(paste0("long_rooklyn2024_", p, "_", n), "dgp_long_rooklyn", n,
         list(profile = p), source = "Long and Rooklyn (2024)", location = "Section 3, five DGPs",
@@ -81,8 +87,9 @@ make_stress_spec <- function() {
       notes = "Source writes variance, not SD; prose/table design numbering differs.")
   for (gl in c(5L, 25L, 50L)) for (gr in c(5L, 25L, 50L))
     for (j in 1:3) for (n in c(100L, 1000L, 10000L)) {
-      # PR #37 needs at least eight strata of ten observations per side.
-      if (gl < 8L || gr < 8L || n < 160L) {
+      # Small-sample rows use explicit common curvature; larger rows must be
+      # able to supply PR #37's eight strata of ten observations per side.
+      if (n > 200L && (gl < 8L || gr < 8L)) {
         retire()
         next
       }
@@ -100,10 +107,6 @@ make_stress_spec <- function() {
       url = "https://ababii.github.io/papers/irdd.pdf", paper_reps = 5000L)
   for (err in c("normal", "t3")) for (het in c(FALSE, TRUE))
     for (n in c(50L, 250L, 2500L)) {
-      if (n < 160L) {
-        retire()
-        next
-      }
       add(paste("sales_hansen2020", err, het, n, sep = "_"), "dgp_sales_hansen", n,
         list(error = err, heterogeneous = het, standardization = "sample"),
         source = "Sales and Hansen (2020)", location = "Section 5.1; authors' simCIhet.r",
@@ -233,6 +236,9 @@ validate_stress_spec <- function(spec) {
       any(spec$rng_id < 1 | spec$rng_id != floor(spec$rng_id)) || max(spec$rng_id) > 1000000)
     stop("rng_id values must be unique positive integers no greater than 1000000.")
   if (!is.list(spec$args)) stop("SPEC args must be a list column.")
+  if ("plrd_diff_curvatures" %in% names(spec) &&
+      (!is.logical(spec$plrd_diff_curvatures) || !is.null(dim(spec$plrd_diff_curvatures))))
+    stop("SPEC plrd_diff_curvatures must be logical: TRUE/FALSE, or NA for automatic selection.")
   if (any(!spec$origin %in% c("literature", "software_example", "adaptation", "extension")))
     stop("Unknown SPEC origin label.")
   for (i in seq_len(nrow(spec))) {

@@ -186,6 +186,11 @@ run_stress <- function(spec = SPEC, methods = METHODS,
         info <- stress_support_diagnostics(d)
         # Deliberately exclude tau and oracle values from ordinary estimators.
         method_data <- d[c("X", "Y", "Z", "W", "threshold", "cluster")]
+        # The curvature choice belongs to the scenario, not to the realized
+        # sample size (which can shrink through trimming). Older SPECs default
+        # to automatic selection when this optional column is absent.
+        if (!is.null(spec$plrd_diff_curvatures) && !is.na(spec$plrd_diff_curvatures[s]))
+          method_data$plrd_diff_curvatures <- spec$plrd_diff_curvatures[s]
       }
       for (method in names(methods)) {
         k <- k + 1L
