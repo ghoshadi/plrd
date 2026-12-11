@@ -8,6 +8,7 @@ file.arg <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRU
 here <- if (length(file.arg) > 0) dirname(normalizePath(file.arg)) else getwd()
 source(file.path(here, "wgan_eval_helper.R"))
 source(file.path(dirname(dirname(here)), "ploptrdd.R"))
+source(file.path(dirname(dirname(here)), "replication_validation.R"))
 truths <- read.csv(file.path(here, "ground_truths.csv"))
 truth_of <- function(file) truths$truth[truths$dataset == file]
 
@@ -30,15 +31,14 @@ run_reps <- function(file, reps, batch, cores, lapply.fun = mclapply) {
 
 # prints the reps per dataset and the main and ablation tables; complete is TRUE when every dataset has all reps
 print_tables <- function(all, reps) {
+  complete <- validate_replications(all, "dataset", datasets$file, reps, methods)
   results <- split(all, factor(all$dataset, intersect(datasets$file, all$dataset)))
-  complete <- length(results) == nrow(datasets)
   for (r in results) {
     got <- length(unique(r$rep))
     failed <- tapply(is.na(r$estimate), factor(r$method, methods), sum)
     failed <- failed[failed > 0]
     fails <- if (length(failed) > 0) paste0(", failed fits: ", paste(names(failed), failed, collapse = ", ")) else ""
     cat(sprintf("%s: %d of %d reps%s\n", r$dataset[1], got, reps, fails))
-    complete <- complete && got == reps
   }
   rows <- do.call(rbind, lapply(results, function(r) summary_row(r, truth_of(r$dataset[1]))))
   cols <- function(m) c("dataset", paste(rep(m, each = 3), c("coverage", "width", "rmse"), sep = "_"))

@@ -7,6 +7,7 @@ file.arg <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRU
 here <- if (length(file.arg) > 0) dirname(normalizePath(file.arg)) else getwd()
 source(file.path(here, "simu_helper.R"))
 source(file.path(dirname(here), "ploptrdd.R"))
+source(file.path(dirname(here), "replication_validation.R"))
 
 n <- 500
 chunk <- 1000
@@ -109,14 +110,14 @@ if (tables.mode) {
   results <- lapply(ks, run_setting, reps = reps, run = run)
 }
 
-complete <- TRUE
+complete <- validate_replications(do.call(rbind, results), "setting",
+                                  if (tables.mode) 0:4 else ks, reps, methods)
 for (r in results) {
   got <- length(unique(r$rep))
   failed <- tapply(is.na(r$estimate), factor(r$method, methods), sum)
   failed <- failed[failed > 0]
   fails <- if (length(failed) > 0) paste0(", failed fits: ", paste(names(failed), failed, collapse = ", ")) else ""
   cat(sprintf("%s: %d of %d reps%s\n", settings[[r$setting[1] + 1]]$name, got, reps, fails))
-  complete <- complete && got == reps
 }
 main <- make_table(results, methods.main)
 main$diff.curv <- vapply(results, function(r) mean(r$diff.curv[r$method == "plrd"], na.rm = TRUE), 0)
@@ -127,7 +128,7 @@ cat("\nAblation table\n")
 print(ablation, digits = 3)
 
 if (tables.mode) {
+  if (!complete) quit(status = 1)
   write.csv(main, file.path(run, "simu_table_main.csv"), row.names = FALSE)
   write.csv(ablation, file.path(run, "simu_table_ablation.csv"), row.names = FALSE)
-  if (!complete || length(results) < 5) quit(status = 1)
 }
