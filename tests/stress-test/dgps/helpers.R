@@ -8,7 +8,7 @@ stress_check_n <- function(n) {
 }
 
 stress_sample <- function(X, Y, threshold = 0, tau = 0, Z = NULL,
-                          oracle = list(), metadata = list()) {
+                          oracle = list(), metadata = list(), cluster = NULL) {
   if (!is.numeric(X) || !is.numeric(Y) || length(X) != length(Y) ||
       any(!is.finite(X)) || any(!is.finite(Y)))
     stop("DGP must return equally sized, finite numeric X and Y.")
@@ -20,7 +20,17 @@ stress_sample <- function(X, Y, threshold = 0, tau = 0, Z = NULL,
     if (nrow(Z) != length(X) || !is.numeric(Z) || any(!is.finite(Z)))
       stop("DGP covariates must be a finite numeric matrix with nrow(Z) = length(X).")
   }
-  list(X = as.numeric(X), Y = as.numeric(Y), Z = Z,
+  if (!is.list(oracle) || !is.list(metadata))
+    stop("DGP oracle and metadata must be lists.")
+  if (!is.null(cluster)) {
+    valid_type <- (is.numeric(cluster) && !is.complex(cluster)) ||
+      is.character(cluster) || is.factor(cluster)
+    if (!valid_type || !is.null(dim(cluster)) || length(cluster) != length(X) ||
+        anyNA(cluster) || any(!nzchar(as.character(cluster))) ||
+        (is.numeric(cluster) && any(!is.finite(cluster))))
+      stop("DGP cluster IDs must be a nonmissing numeric, character, or factor vector aligned with X and Y.")
+  }
+  list(X = as.numeric(X), Y = as.numeric(Y), Z = Z, cluster = cluster,
        W = as.integer(X >= threshold), threshold = threshold, tau = tau,
        oracle = oracle, metadata = metadata)
 }

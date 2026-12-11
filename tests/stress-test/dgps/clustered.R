@@ -13,6 +13,8 @@
 # tables cross G=250/500/1000 clusters, size=5/25/200, and ICC=0/.2/.4/.6/.8.
 # A non-divisible n produces a smaller final cluster and is an extension.
 # As in the paper, noise_sd fixes idiosyncratic SD, not marginal total SD.
+# The returned top-level cluster vector identifies the shared shocks and scores,
+# including when icc=0; consumers must keep it aligned with X and Y.
 dgp_clustered <- function(n, cluster_size = 5L, icc = .2,
                           profile = c("lee", "curvature", "quad", "cate1", "linear"),
                           noise_sd = .1295) {
@@ -46,10 +48,10 @@ dgp_clustered <- function(n, cluster_size = 5L, icc = .2,
   group_sd <- noise_sd * sqrt(icc / (1 - icc))
   shock <- stats::rnorm(G, sd = group_sd)
   Y <- mu + shock[group] + stats::rnorm(n, sd = noise_sd)
-  stress_sample(X, Y, tau = right[1] - left[1],
+  stress_sample(X, Y, tau = right[1] - left[1], cluster = group,
     oracle = list(mean_given_X = mu,
       variance_given_X = rep(noise_sd^2 / (1 - icc), n)),
-    metadata = list(cluster = group, n_clusters = G, cluster_size = cluster_size,
+    metadata = list(n_clusters = G, cluster_size = cluster_size,
       icc = icc, validity = if (icc == 0) "standard" else "dependence",
       complete_clusters = n %% cluster_size == 0, profile = profile))
 }

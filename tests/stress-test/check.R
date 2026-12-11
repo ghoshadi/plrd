@@ -40,6 +40,36 @@ for (i in seq_len(nrow(SPEC))) {
   assert(length(d$X) == length(d$Y) && all(is.finite(d$Y)) && is.finite(d$tau),
          paste("Invalid generated sample:", SPEC$scenario_id[i]))
   assert(identical(d$W, as.integer(d$X >= d$threshold)), "Non-sharp assignment.")
+  if (SPEC$generator[i] == "dgp_clustered") {
+    assert(length(d$cluster) == length(d$X) && !anyNA(d$cluster),
+           paste("Cluster labels missing or misaligned:", SPEC$scenario_id[i]))
+    assert(length(unique(d$cluster)) == ceiling(length(d$X) / SPEC$args[[i]]$cluster_size),
+           paste("Incorrect cluster count:", SPEC$scenario_id[i]))
+  } else {
+    assert(is.null(d$cluster), paste("Unexpected cluster labels:", SPEC$scenario_id[i]))
+  }
+}
+
+# Cluster labels are part of the data contract, not metadata. They must survive
+# non-divisible sample sizes and be supplied even when the cluster-shock ICC is 0.
+partial_cluster <- dgp_clustered(203, cluster_size = 8L, icc = 0)
+expected_cluster <- rep(seq_len(26L), each = 8L)[seq_len(203L)]
+assert(identical(partial_cluster$cluster, expected_cluster),
+       "Partial final cluster labels are incorrect.")
+assert(tail(as.integer(table(partial_cluster$cluster)), 1L) == 3L,
+       "The final partial cluster was lost.")
+assert(is.null(dgp_pure_noise(20)$cluster), "Unclustered DGP must return cluster=NULL.")
+for (ids in list(1:3, c(1, NA_real_), c(1, Inf), list(1, 2))) {
+  rejected <- tryCatch({
+    stress_sample(c(-1, 1), c(0, 0), cluster = ids)
+    FALSE
+  }, error = function(e) TRUE)
+  assert(rejected, "Invalid cluster labels were accepted.")
+}
+for (ids in list(c("group-a", "group-b"), factor(c("group-a", "group-b")))) {
+  labels <- stress_sample(c(-1, 1), c(0, 0), cluster = ids)$cluster
+  assert(identical(as.character(labels), as.character(ids)),
+         "Valid character/factor cluster labels were changed.")
 }
 grid <- dgp_kr2018(10000)
 assert(length(unique(grid$X)) == 10L && !any(grid$X == 0), "KR ten-location grid incorrect.")
@@ -91,6 +121,52 @@ assert(all(summary$plrd_successful == 3 & summary$llr_successful == 3),
 assert(all(summary$plrd_coverage == 1 & summary$llr_coverage == 1),
        "Unbounded valid intervals rejected.")
 assert(all(summary$mse_ratio == 1), "Equal estimators must have MSE ratio one.")
+assert(!any(summary$clustered) && !any(summary$plrd_cluster_iou),
+       "Unclustered comparisons were labeled as clustered.")
+
+# Both methods must receive exactly the generated row-aligned cluster vector.
+# The labels cannot be reconstructed merely from repeated score values.
+cluster_spec <- SPEC[which(SPEC$generator == "dgp_clustered")[1L], , drop = FALSE]
+cluster_spec$scenario_id <- "cluster_alignment"
+cluster_spec$n <- 203L
+cluster_spec$args[[1L]] <- list(cluster_size = 8L, icc = .4, profile = "lee")
+cluster_mock <- function(d, level, seed) {
+  assert(identical(d$cluster, expected_cluster), "Executor dropped or reordered cluster IDs.")
+  assert(all(vapply(split(d$X, d$cluster), function(x) length(unique(x)) == 1L, TRUE)),
+         "Cluster IDs do not align with their shared scores.")
+  assert(is.null(d$tau) && is.null(d$oracle), "Oracle values leaked with clusters.")
+  list(estimate = 0, lower = -Inf, upper = Inf,
+       diagnostics = list())
+}
+cluster_plrd_mock <- function(d, level, seed) {
+  f <- cluster_mock(d, level, seed)
+  f$diagnostics <- list(cluster_robust = FALSE, cluster_iou = TRUE)
+  f
+}
+cluster_llr_mock <- function(d, level, seed) {
+  f <- cluster_mock(d, level, seed)
+  f$diagnostics <- list(cluster_robust = TRUE)
+  f
+}
+cluster_results <- run_stress(cluster_spec,
+                              list(plrd = cluster_plrd_mock, llr = cluster_llr_mock),
+                              reps = 2L, progress = FALSE)
+assert(nrow(cluster_results$raw) == 4L && all(cluster_results$raw$status == "ok") &&
+         all(cluster_results$raw$clustered), "Clustered execution was not recorded.")
+assert(all(vapply(cluster_results$raw$sample_diagnostics, function(x)
+  x$n_clusters == 26L && x$clusters_left + x$clusters_right == 26L, TRUE)),
+  "Cluster count diagnostics are incorrect.")
+assert(all(vapply(cluster_results$raw$fit_diagnostics[
+  cluster_results$raw$method == "plrd"], function(x)
+    identical(x$cluster_robust, FALSE) && identical(x$cluster_iou, TRUE), TRUE)),
+  "PLRD cluster-inference IOU diagnostics were lost.")
+assert(all(vapply(cluster_results$raw$fit_diagnostics[
+  cluster_results$raw$method == "llr"], function(x)
+    identical(x$cluster_robust, TRUE), TRUE)),
+  "LLR cluster-robust inference diagnostics were lost.")
+cluster_summary <- summarize_stress(cluster_results)
+assert(cluster_summary$clustered && cluster_summary$plrd_cluster_iou,
+       "PLRD's outstanding clustered-inference IOU is not visible in the summary.")
 
 # Three known replications distinguish the MSE ratio (.25) from its square root
 # (.5), exclude an unmatched LLR error from the ratio, and check coverage's
@@ -101,6 +177,7 @@ fixture_raw <- data.frame(
   estimate = c(1, 2, NA, 2, 4, 6),
   lower = c(-1, 1, NA, -1, -1, -1), upper = c(1, 3, NA, 3, 5, 7),
   status = c("ok", "ok", "fit_error", "ok", "ok", "ok"),
+  clustered = FALSE,
   stringsAsFactors = FALSE)
 fixture <- structure(list(raw = fixture_raw), class = "stress_results")
 known <- summarize_stress(fixture)
@@ -121,4 +198,34 @@ assert(is.na(summarize_stress(fixture)$mse_ratio), "Zero LLR MSE must give NA.")
 dotted <- spec; dotted$scenario_id <- c("a.b", "a")
 collision <- run_stress(dotted, list(plrd = mock, llr = mock), reps = 1L, progress = FALSE)
 assert(nrow(summarize_stress(collision)) == 2L, "Summary keys collided.")
+
+# Optional real-package regression: shared-score clusters require residual-
+# based cluster-robust variance rather than a degenerate clustered NN fit.
+if (requireNamespace("rdrobust", quietly = TRUE)) {
+  set.seed(42)
+  real_cluster <- dgp_clustered(10000L, cluster_size = 5L, icc = .6, profile = "lee")
+  actual <- suppressWarnings(stress_method_llr(real_cluster, .95, 1L))
+  reference <- suppressWarnings(rdrobust::rdrobust(
+    real_cluster$Y, real_cluster$X, c = real_cluster$threshold,
+    p = 1, bwselect = "mserd", level = 95, cluster = real_cluster$cluster, vce = "hc0"))
+  assert(identical(actual$estimate, as.numeric(reference$coef[1L])) &&
+           identical(c(actual$lower, actual$upper), as.numeric(reference$ci[1L, ])) &&
+           isTRUE(actual$diagnostics$cluster_robust),
+         "LLR adapter did not use the clustered conventional estimate and interval.")
+  real_cluster$cluster <- factor(paste0("group-", real_cluster$cluster),
+                                levels = c("unused", paste0("group-", 1:2000)))
+  labeled <- suppressWarnings(stress_method_llr(real_cluster, .95, 1L))
+  assert(isTRUE(all.equal(c(labeled$estimate, labeled$lower, labeled$upper),
+                          c(actual$estimate, actual$lower, actual$upper), tolerance = 1e-10)),
+         "Cluster labels changed the LLR fit.")
+  set.seed(43)
+  iid_sample <- dgp_pure_noise(1000L)
+  iid_actual <- stress_method_llr(iid_sample, .95, 1L)
+  iid_reference <- rdrobust::rdrobust(iid_sample$Y, iid_sample$X,
+                                    c = 0, p = 1, bwselect = "mserd", level = 95)
+  assert(identical(iid_actual$estimate, as.numeric(iid_reference$coef[1L])) &&
+           identical(c(iid_actual$lower, iid_actual$upper), as.numeric(iid_reference$ci[1L, ])) &&
+           identical(iid_actual$diagnostics$cluster_robust, FALSE),
+         "Unclustered LLR behavior changed.")
+}
 cat(sprintf("Harness checks passed: %d SPEC scenarios, truth/RNG/support/variance/failure checks.\n", nrow(SPEC)))

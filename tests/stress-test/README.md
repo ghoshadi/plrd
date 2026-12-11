@@ -31,6 +31,13 @@ confidence interval. `rdrobust` is an optional package; it is not added to PLRD'
 dependencies. The summary reports 95% coverage for both methods and the
 PLRD-to-LLR MSE ratio.
 
+Clustered DGPs return observation-aligned cluster IDs. LLR passes these to
+`rdrobust(cluster = ..., vce = "hc0")` for cluster-robust residual-based inference;
+unclustered samples keep rdrobust's default nearest-neighbor variance estimator.
+**PLRD cluster-robust
+inference is an IOU:** its adapter retains the existing CI and labels the
+clustered comparison in the results.
+
 By default, the executor installs **this checkout** into an isolated temporary
 library before loading PLRD. It refuses to mix that build with a different PLRD
 namespace already loaded in the session. This avoids accidentally measuring an
@@ -71,7 +78,7 @@ caveats are in the comments above the functions.
 | `ccft_covariates.R` | `dgp_ccft()`: CCFT, Arai-Otsu-Seo and Ma-Yu variants. `dgp_kreiss_rothe()`: its distinct joint Gaussian covariate/error system. |
 | `froelich_huber.R` | `dgp_froelich_huber()`: sharp design with quadratic covariates, balanced or deliberately discontinuous. |
 | `chib_greenberg_simoni.R` | `dgp_cgs()`: nonlinear scalar covariate, normal-mixture errors and unequal side scales. |
-| `clustered.R` | `dgp_clustered()`: shared cluster scores and random-effects errors, five mean profiles. |
+| `clustered.R` | `dgp_clustered()`: shared cluster scores and random-effects errors, five mean profiles, and a cluster ID for every observation (including ICC-zero controls). |
 | `donut.R` | `dgp_donut()`: hypothetical smooth outcome plus local contamination, optional trimming. |
 | `support_variance_stress.R` | `dgp_support_variance()`: new support, cutoff-gap, mass-imbalance, cutoff-atom, and extreme-variance extensions. |
 
@@ -153,14 +160,20 @@ by this harness.
 ## Return values and estimator adapters
 
 Every generator returns `X`, `Y`, optional matrix `Z`, sharp treatment `W`,
-`threshold`, exact scalar target `tau`, `oracle`, and `metadata`. For ordinary
+optional vector `cluster`, `threshold`, exact scalar target `tau`, `oracle`,
+and `metadata`. `cluster` is `NULL` for unclustered samples; otherwise it has
+one nonmissing label per observation and is passed to both method adapters.
+Numeric, character and factor cluster labels are supported. For ordinary
 profiles `n` is the number of observations; trimming can reduce the returned
 length. Noise arguments ending in `_sd` mean SD; `_variance` means variance.
 
 The executor strips `tau` and `oracle` before calling methods. Current PLRD is
 unadjusted because it has no covariate argument; `W` is treatment, not covariates.
-Both methods are unadjusted. No oracle smoothness or variance is supplied to
-the estimators.
+Neither method adjusts for auxiliary covariates. LLR uses the supplied cluster
+IDs with `vce="hc0"` for its cluster-robust CI; PLRD currently ignores them for inference, with
+an explicit IOU comment and `cluster_iou` diagnostic. No oracle smoothness or
+variance is supplied to the estimators. Repeated running-variable values alone
+do not define clusters.
 
 Custom adapters accept `(d, level, seed)` and return:
 
@@ -175,10 +188,13 @@ per-replication sample-split seed; it does not change spline or support settings
 
 `run_stress()` returns `raw`, `spec`, and `metadata`. `raw` has exactly one row
 per attempted scenario/replication/method, with estimates, bounds, truth, timing,
+a `clustered` flag,
 warnings/messages/errors, and status (`ok`, `generation_error`, `fit_error`,
 `invalid_result`). List-columns contain sample diagnostics, compact DGP metadata,
 and method diagnostics. Support counts/distances and cutoff mass are recorded;
-method diagnostics include selected-window support when available and PLRD's
+sample diagnostics include total and side-specific cluster counts. Method
+diagnostics state whether inference is cluster-robust and include
+selected-window support when available and PLRD's
 weight concentration, SE, bias bound, and curvature decision.
 
 RNG uses L'Ecuyer scenario streams and replication substreams. Data generation
@@ -196,6 +212,8 @@ the saved SPEC and manifest to replay a run across catalogue revisions.
 - `attempted`, `plrd_successful`, `llr_successful`, and `paired_n` make failure
   denominators explicit. The ratio is `NA` when no paired results exist or the
   paired LLR MSE is zero. Missing fits are retained in `raw`.
+- `clustered` identifies clustered samples. `plrd_cluster_iou` marks PLRD
+  coverage that still uses its existing CI without a cluster correction.
 
 Valid unbounded intervals count as returned intervals; malformed results remain
 visible as failures. Warnings alone do not discard a fit. Small pilot runs are
@@ -214,6 +232,10 @@ Rscript tests/stress-test/check.R
 
 The deterministic checks exercise every SPEC row at a bounded valid sample size,
 exact PLRD pure-noise draws, analytic targets, ten-location support, cutoff atoms,
-extreme variance normalization, RNG replay, oracle separation, and failure and
-summary accounting. They use mock adapters and require no optional packages.
+extreme variance normalization, cluster-label validation and end-to-end
+alignment, RNG replay, oracle separation, and failure and summary accounting.
+The core checks use mock adapters and require no optional packages. When rdrobust
+is installed, an additional regression compares clustered LLR directly with its
+cluster-robust conventional CI, checks factor cluster labels, and verifies that
+unclustered LLR is unchanged.
 Real-method pilot runs are separate; no test asserts stochastic coverage.

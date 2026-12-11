@@ -75,6 +75,9 @@ stress_support_diagnostics <- function(d) {
        distance_left = if (length(left)) min(abs(left)) else NA_real_,
        distance_right = if (length(right)) min(abs(right)) else NA_real_,
        cutoff_n = sum(x == 0),
+       n_clusters = if (is.null(d$cluster)) NA_integer_ else length(unique(d$cluster)),
+       clusters_left = if (is.null(d$cluster)) NA_integer_ else length(unique(d$cluster[x < 0])),
+       clusters_right = if (is.null(d$cluster)) NA_integer_ else length(unique(d$cluster[x >= 0])),
        largest_gap = if (length(all_support) > 1L) max(diff(all_support)) else NA_real_,
        min_cell_n = if (length(counts)) min(counts) else NA_integer_,
        max_cell_n = if (length(counts)) max(counts) else NA_integer_)
@@ -168,9 +171,10 @@ run_stress <- function(spec = SPEC, methods = METHODS,
       generated <- stress_capture(function() stress_with_rng(state, function() {
         d <- do.call(generator, c(list(n = spec$n[s]), spec$args[[s]]))
         # Revalidate custom generators as well as catalogue generators.
-        d <- stress_sample(d$X, d$Y, d$threshold, d$tau, d$Z,
-                           if (is.null(d$oracle)) list() else d$oracle,
-                           if (is.null(d$metadata)) list() else d$metadata)
+        d <- stress_sample(X = d$X, Y = d$Y, threshold = d$threshold,
+                           tau = d$tau, Z = d$Z, cluster = d$cluster,
+                           oracle = if (is.null(d$oracle)) list() else d$oracle,
+                           metadata = if (is.null(d$metadata)) list() else d$metadata)
         fit_seed <- sample.int(.Machine$integer.max, 1L)
         list(d = d, fit_seed = fit_seed,
              method_rng = get(".Random.seed", envir = .GlobalEnv))
@@ -181,13 +185,13 @@ run_stress <- function(spec = SPEC, methods = METHODS,
         d <- generated$value$d
         info <- stress_support_diagnostics(d)
         # Deliberately exclude tau and oracle values from ordinary estimators.
-        method_data <- d[c("X", "Y", "Z", "W", "threshold")]
-        if (!is.null(d$metadata$cluster)) method_data$cluster <- d$metadata$cluster
+        method_data <- d[c("X", "Y", "Z", "W", "threshold", "cluster")]
       }
       for (method in names(methods)) {
         k <- k + 1L
         base <- data.frame(scenario_id = spec$scenario_id[s], replication = r,
                            method = method, rng_id = spec$rng_id[s], n_draw = spec$n[s],
+                           clustered = if (data_ok) !is.null(d$cluster) else NA,
                            truth = if (data_ok) d$tau else NA_real_,
                            estimate = NA_real_, lower = NA_real_, upper = NA_real_,
                            status = "generation_error", error = generated$error,
@@ -196,7 +200,6 @@ run_stress <- function(spec = SPEC, methods = METHODS,
                            stringsAsFactors = FALSE)
         base$sample_diagnostics <- I(list(if (data_ok) info else list()))
         saved_metadata <- if (data_ok) d$metadata else list()
-        saved_metadata$cluster <- NULL  # group membership can be length n
         base$dgp_metadata <- I(list(saved_metadata))
         base$fit_diagnostics <- I(list(list()))
         if (data_ok) {
@@ -251,6 +254,8 @@ summarize_stress <- function(results) {
         !setequal(p$replication, l$replication))
       stop("Expected one result per replication for each method in ", id)
     p_ok <- p$status == "ok"; l_ok <- l$status == "ok"
+    clustered <- if (!"clustered" %in% names(z)) FALSE else
+      if (all(is.na(z$clustered))) NA else any(z$clustered, na.rm = TRUE)
     coverage <- function(a, ok) if (any(ok))
       mean(a$lower[ok] <= a$truth[ok] & a$truth[ok] <= a$upper[ok]) else NA_real_
     paired <- merge(p[p_ok, c("replication", "estimate", "truth")],
@@ -259,7 +264,8 @@ summarize_stress <- function(results) {
     llr_mse <- if (nrow(paired)) mean((paired$estimate_llr - paired$truth)^2) else NA_real_
     ratio <- if (nrow(paired) && is.finite(llr_mse) && llr_mse > 0)
       mean((paired$estimate_plrd - paired$truth)^2) / llr_mse else NA_real_
-    data.frame(scenario_id = id, attempted = nrow(p),
+    data.frame(scenario_id = id, clustered = clustered, plrd_cluster_iou = clustered,
+      attempted = nrow(p),
       plrd_successful = sum(p_ok), llr_successful = sum(l_ok),
       plrd_coverage = coverage(p, p_ok), llr_coverage = coverage(l, l_ok),
       paired_n = nrow(paired), mse_ratio = ratio, stringsAsFactors = FALSE)
