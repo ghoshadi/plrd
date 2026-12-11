@@ -127,10 +127,6 @@ test_that("cluster validation rejects unsupported inputs", {
     bad = args; bad$clusters = clusters
     expect_error(do.call(plrd, bad), "clusters")
   }
-  bad = args; bad$Lipschitz.constant = NULL
-  expect_error(do.call(plrd, bad), "Supply")
-  bad = args; bad$diff.curvatures = NULL
-  expect_error(do.call(plrd, bad), "Supply")
   bad = args; bad$use.homoskedastic.variance = TRUE
   expect_error(do.call(plrd, bad), "use.homoskedastic.variance")
   bad = args; bad$clusters[] = 1

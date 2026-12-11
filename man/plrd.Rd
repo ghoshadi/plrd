@@ -67,8 +67,8 @@ improving computational performance.}
 \item{verbose}{Whether the optimizer should print progress information.}
 
 \item{clusters}{Optional vector of cluster labels, aligned with Y and X. With
-clusters, supply Lipschitz.constant and diff.curvatures explicitly, and leave
-use.homoskedastic.variance = FALSE. Default is NULL (independent observations).}
+clusters, leave use.homoskedastic.variance = FALSE. Default is NULL
+(independent observations).}
 
 \item{rho}{Working within-cluster correlation for choosing weights, a number
 in [0, 1). Default is 0.5; ignored when clusters is NULL.}
@@ -89,9 +89,11 @@ the cluster sandwich based on signed, unadjusted regression residual scores
 This is inference for many independent clusters; no few-cluster adjustment
 is made. At least two clusters must remain after max.window filtering, and
 each sampled fold must have at least three distinct X values on each side.
-Automatic smoothness calibration and curvature pretesting are not supported
-with clusters in this version. sigma.sq may still be estimated automatically
-as a working marginal noise scale. Weight plots display bin-average weights;
+Automatic curvature tests and cubic-pilot uncertainty use cluster-robust
+covariance estimates when clusters are supplied. If a joint test lacks
+independent cluster variation, supply diff.curvatures explicitly.
+sigma.sq is a working
+marginal noise scale. Weight plots display bin-average weights;
 individual observation weights are available in gamma.
 }
 \examples{

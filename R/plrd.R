@@ -26,8 +26,8 @@
 #' @param use.homoskedastic.variance Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroskedastic standard errors).
 #' @param verbose Whether the optimizer should print progress information.
 #' @param clusters Optional vector of cluster labels, aligned with Y and X. With
-#' clusters, supply Lipschitz.constant and diff.curvatures explicitly, and leave
-#' use.homoskedastic.variance = FALSE. Default is NULL (independent observations).
+#' clusters, leave use.homoskedastic.variance = FALSE. Default is NULL
+#' (independent observations).
 #' @param rho Working within-cluster correlation for choosing weights, a number
 #' in [0, 1). Default is 0.5; ignored when clusters is NULL.
 #' @details
@@ -39,9 +39,11 @@
 #' This is inference for many independent clusters; no few-cluster adjustment
 #' is made. At least two clusters must remain after max.window filtering, and
 #' each sampled fold must have at least three distinct X values on each side.
-#' Automatic smoothness calibration and curvature pretesting are not supported
-#' with clusters in this version. sigma.sq may still be estimated automatically
-#' as a working marginal noise scale. Weight plots display bin-average weights;
+#' Automatic curvature tests and cubic-pilot uncertainty use cluster-robust
+#' covariance estimates when clusters are supplied. If a joint test lacks
+#' independent cluster variation, supply diff.curvatures explicitly.
+#' sigma.sq is a working
+#' marginal noise scale. Weight plots display bin-average weights;
 #' individual observation weights are available in gamma.
 #' @return A trained plrd object containing the PLRD estimator, half width of confidence interval and other auxiliary objects such as MSE-optimal weights, worst-case bias, Lipschitz constant, etc.
 #'
@@ -89,8 +91,6 @@ plrd <- function (Y, X, threshold, W = NULL,
       stop("'clusters' must be a vector without missing values, aligned with Y.")
     if (length(rho) != 1L || !is.numeric(rho) || !is.finite(rho) || rho < 0 || rho >= 1)
       stop("'rho' must be a finite number in [0, 1).")
-    if (is.null(Lipschitz.constant) || is.null(diff.curvatures))
-      stop("Supply 'Lipschitz.constant' and 'diff.curvatures' with clusters.")
     if (use.homoskedastic.variance)
       stop("'use.homoskedastic.variance' must be FALSE with clusters.")
   }
@@ -133,7 +133,7 @@ plrd <- function (Y, X, threshold, W = NULL,
   df = data.frame(Y = Y, Xc = Xc, W = W)
   separate.cubics = isTRUE(diff.curvatures)
   if(is.null(diff.curvatures)){
-      pretest = pretest_for_diff_curv(Y, Xc, signif.curvature, num.bucket)
+      pretest = pretest_for_diff_curv(Y, Xc, signif.curvature, num.bucket, clusters)
       diff.curvatures = pretest$diff.curvatures; separate.cubics = pretest$separate.cubics
   }
 
@@ -157,8 +157,8 @@ plrd <- function (Y, X, threshold, W = NULL,
                        fold1.idx <- which(folds.new != 1)
                        # Estimating Lipschitz.constant (the Lipschitz constant for second derivative)
                        # B.fold1 and B.fold2 are to be used for fold1.idx and fold2.idx, respectively
-                       B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, separate.cubics)
-                       B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, separate.cubics)
+                       B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, separate.cubics, clusters = clusters[fold1.idx])
+                       B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, separate.cubics, clusters = clusters[fold2.idx])
                        if(B.ratio > max(B.fold1 / B.fold2, B.fold2 / B.fold1)){
                          folds = folds.new
                          B.ratio = max(B.fold1 / B.fold2, B.fold2 / B.fold1)
@@ -167,8 +167,8 @@ plrd <- function (Y, X, threshold, W = NULL,
                      }
                      fold2.idx <- which(folds == 1)
                      fold1.idx <- which(folds != 1)
-                     B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, separate.cubics)
-                     B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, separate.cubics)
+                     B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, separate.cubics, clusters = clusters[fold1.idx])
+                     B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, separate.cubics, clusters = clusters[fold2.idx])
                      if(trial==max.trial){
                        message("The estimated Lipschitz constants for curvatures differ vastly across the sample splits, even after trying 300 different sample splits. We are proceeding with a more conservative estimate: taking the maximum across sample splits.")
                        B.conservative = max(B.fold1, B.fold2)
@@ -348,7 +348,7 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
   }
 
   if(is.null(Lipschitz.constant)){
-    Lipschitz.constant = get.Lipschitz.constant(Y, X, threshold)
+    Lipschitz.constant = get.Lipschitz.constant(Y, X, threshold, clusters = clusters)
   }
 
   # Binning X to num.bucket many bins
