@@ -87,10 +87,8 @@ get.Lipschitz.constant <- function(y, x, threshold,
   max(B, eps)
 }
 
-# Pre-test for diff.curvatures. An HC3 (or clustered) Wald test compares separate cubics on the two sides with a common
-# quadratic and cubic term. A goodness-of-fit check of the separate cubics decides whether the Wald test is used;
-# when the check rejects, bias_aware_pretest decides instead.
-pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket, clusters = NULL){
+# Validated GOF strata, formed separately on each side of the cutoff.
+curvature_strata <- function(xc, clusters = NULL){
   W = as.numeric(xc >= 0)
 
   # bins on each side: the distinct values of xc, or up to 50 quantile bins
@@ -104,26 +102,48 @@ pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket, clusters 
       probs = seq(0, 1, length.out = min(50, floor(length(v)/5)) + 1)
       b = as.integer(cut(v, unique(stats::quantile(v, probs, names = FALSE)), include.lowest = TRUE))
     }
-    counts = tabulate(match(b, sort(unique(b))))
-    while(length(counts) >= 8 && any(counts < 10)){
+    b = match(b, sort(unique(b)))
+    count.support = function(b){
+      counts = tabulate(b)
+      if(!is.null(clusters)){
+        # Three distinct clusters also imply at least three observations.
+        # Recount the union after merging; a cluster can span several bins.
+        distinct = !duplicated(data.frame(bin = b, cluster = clusters[i]))
+        counts = tabulate(b[distinct], nbins = length(counts))
+      }
+      counts
+    }
+    counts = count.support(b)
+    while(length(counts) >= 8 && any(counts < 3)){
       # Merge the first undersized bin with the next, or the previous bin at the end.
-      small.bin = which(counts < 10)[1]
+      small.bin = which(counts < 3)[1]
       neighbor = if(small.bin < length(counts)) small.bin + 1L else small.bin - 1L
       labels = sort(unique(b))
       b[b == labels[small.bin]] = labels[neighbor]
 
       # Renumber the remaining bins and update their sizes after each merge.
       b = match(b, sort(unique(b)))
-      counts = tabulate(b)
+      counts = count.support(b)
     }
-    if(length(counts) < 8 || any(counts < 10)){
+    if(length(counts) < 8 || any(counts < 3)){
       stop("Automatic validation of the linear CATE assumptions requires being able to create ",
            "at least 8 distinct strata of the running variable on each side of the cutoff, ",
-           "with 10 datapoints each. To proceed, please  set the diff.curvatures argument in ",
+           "with at least 3 datapoints each",
+           if(!is.null(clusters)) " and at least 3 distinct clusters each",
+           ". To proceed, please set the diff.curvatures argument in ",
            "the plrd call to either TRUE or FALSE rather than NULL.", call. = FALSE)
     }
     bins[i] = 2 * b + side
   }
+  bins
+}
+
+# Pre-test for diff.curvatures. An HC3 (or clustered) Wald test compares separate cubics on the two sides with a common
+# quadratic and cubic term. A goodness-of-fit check of the separate cubics decides whether the Wald test is used;
+# when the check rejects, bias_aware_pretest decides instead.
+pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket, clusters = NULL){
+  W = as.numeric(xc >= 0)
+  bins = curvature_strata(xc, clusters)
 
   # HC3 Wald test that the quadratic and cubic terms of the separate cubics are equal on the two sides
   X = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3, W * xc^3)

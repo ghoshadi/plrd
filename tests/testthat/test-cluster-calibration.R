@@ -63,7 +63,7 @@ test_that("clustered curvature validation preserves the merged strata requiremen
   x = c(-seq_len(80)/80, seq_len(80)/80)
   y = withr::with_seed(731, rnorm(length(x)))
   expect_error(pretest_for_diff_curv(y, x, .001, 400, rep(1:80, each = 2)), NA)
-  for(counts in list(rep(100, 3), rep(20, 7), rep(9, 8), rep(6, 14))) {
+  for(counts in list(rep(100, 3), rep(20, 7), rep(2, 8), rep(1, 14))) {
     x = rep(seq_along(counts)/length(counts), counts)
     x = c(-x, x)
     expect_error(pretest_for_diff_curv(rep(0, length(x)), x, .001, 400, seq_along(x)),
@@ -121,16 +121,19 @@ test_that("the bias-aware fallback uses a signed clustered residual variance", {
 
 test_that("clustered PLRD supports fully automatic calibration reproducibly", {
   set.seed(613)
-  groups = rep(seq_len(80), each = 8)
+  # The lower observation minimum can retain 100 GOF bins: use enough
+  # independent clusters to identify the joint Wald test as well.
+  n.clusters = 160L
+  groups = rep(seq_len(n.clusters), each = 8)
   x = runif(length(groups), -1, 1)
-  y = 1 + (x >= 0) + .2*x + rnorm(80)[groups] + rnorm(length(x), sd = .3)
+  y = 1 + (x >= 0) + .2*x + rnorm(n.clusters)[groups] + rnorm(length(x), sd = .3)
   args = list(Y = y, X = x, threshold = 0, clusters = groups, num.bucket = 100)
   rng = .Random.seed
   fit = do.call(plrd, args)
   expect_identical(.Random.seed, rng)
   expect_true(all(is.finite(c(fit$tau.hat, fit$sampling.se, fit$Lipschitz.constant))))
   expect_identical(do.call(plrd, args), fit)
-  args$clusters = factor(paste0("g", groups), levels = paste0("g", 80:1))
+  args$clusters = factor(paste0("g", groups), levels = paste0("g", rev(seq_len(n.clusters))))
   other = do.call(plrd, args)
   expect_equal(other$gamma, fit$gamma)
   expect_equal(other$sampling.se, fit$sampling.se)
@@ -143,7 +146,8 @@ test_that("clustered PLRD supports fully automatic calibration reproducibly", {
     args$diff.curvatures = separate
     expect_error(do.call(plrd, args), NA)
   }
-  args$max.window = .1; args$diff.curvatures = NULL
+  # Thirty observations cannot supply eight three-observation bins per side.
+  args$max.window = sort(abs(args$X))[30L]; args$diff.curvatures = NULL
   expect_error(do.call(plrd, args), "at least 8 distinct strata", fixed = TRUE)
 })
 
