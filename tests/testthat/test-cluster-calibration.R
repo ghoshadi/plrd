@@ -41,13 +41,14 @@ test_that("common and separate cubic pilot bounds use clustered coefficient SEs"
     6 * max(abs(b + stats::qnorm(.025)*se), abs(b - stats::qnorm(.025)*se))
   }
   eps = stats::sd(y)/(100*stats::sd(xc)^3)
-  common = stats::lm(y ~ w*xc + I(xc^2) + I(xc^3))
-  left = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = !w)
-  right = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = w)
+  common = adaptive_cubic_fit(y, xc, clusters, common.curvature = TRUE)
+  left = adaptive_cubic_fit(y[!w], xc[!w], clusters[!w])
+  right = adaptive_cubic_fit(y[w], xc[w], clusters[w])
   expect_equal(get.Lipschitz.constant(y, xc, 0, FALSE, clusters = clusters),
-               max(eps, bound(common, clusters)), tolerance = 1e-9)
+               max(eps, bound(common$fit, clusters[common$indices])), tolerance = 1e-9)
   expect_equal(get.Lipschitz.constant(y, xc, 0, TRUE, clusters = clusters),
-               max(eps, bound(left, clusters[!w]), bound(right, clusters[w])), tolerance = 1e-9)
+               max(eps, bound(left$fit, clusters[!w][left$indices]),
+                        bound(right$fit, clusters[w][right$indices])), tolerance = 1e-9)
   sparse = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = xc %in% xc[1:3])
   expect_error(cubic_coefficient(sparse, clusters[1:3]), "support for a clustered cubic")
 })

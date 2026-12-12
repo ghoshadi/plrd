@@ -64,19 +64,16 @@ get.plusminus = function(max.bias, sampling.se, alpha = 0.95) {
 get.Lipschitz.constant <- function(y, x, threshold,
                                    diff.curvatures = FALSE, alpha.B = 0.05, clusters = NULL){
   xc = x - threshold; w = xc >= 0
-  df = data.frame(y=y, xc=xc, w=w)
   if(!diff.curvatures){
-    cubic_reg <- stats::lm(y ~ w * xc + I(xc^2) + I(xc^3), data = df)
-    s <- cubic_coefficient(cubic_reg, clusters)
+    cubic_reg <- adaptive_cubic_fit(y, xc, clusters, common.curvature = TRUE)
+    s <- cubic_coefficient(cubic_reg$fit, clusters[cubic_reg$indices])
     B <- 6 * max(abs(s[1] + stats::qnorm(alpha.B/2) * s[2]),
                  abs(s[1] - stats::qnorm(alpha.B/2) * s[2]))
   } else {
-    cubic_left <- stats::lm(y ~ (xc + I(xc^2) + I(xc^3)),
-                            data = df, subset = (xc<0))
-    cubic_right <- stats::lm(y ~ (xc + I(xc^2) + I(xc^3)),
-                             data = df, subset = (xc>=0))
-    s1 <- cubic_coefficient(cubic_left, clusters[xc < 0])
-    s2 <- cubic_coefficient(cubic_right, clusters[xc >= 0])
+    cubic_left <- adaptive_cubic_fit(y[!w], xc[!w], clusters[!w])
+    cubic_right <- adaptive_cubic_fit(y[w], xc[w], clusters[w])
+    s1 <- cubic_coefficient(cubic_left$fit, clusters[!w][cubic_left$indices])
+    s2 <- cubic_coefficient(cubic_right$fit, clusters[w][cubic_right$indices])
     B1 <- 6 * max(abs(s1[1] + stats::qnorm(alpha.B/2) * s1[2]),
                   abs(s1[1] - stats::qnorm(alpha.B/2) * s1[2]))
     B2 <- 6 * max(abs(s2[1] + stats::qnorm(alpha.B/2) * s2[2]),
@@ -88,12 +85,12 @@ get.Lipschitz.constant <- function(y, x, threshold,
 }
 
 # Validated GOF strata, formed separately on each side of the cutoff.
-curvature_strata <- function(xc, clusters = NULL){
+curvature_strata <- function(xc, clusters = NULL, min.bins = 8L){
   W = as.numeric(xc >= 0)
 
   # bins on each side: the distinct values of xc, or up to 50 quantile bins
   bins = integer(length(xc))
-  for(side in 0:1){
+  for(side in if(min.bins == 1L) sort(unique(W)) else 0:1){
     i = which(W == side)
     v = abs(xc[i])
     if(length(unique(v)) <= 50){
@@ -114,7 +111,7 @@ curvature_strata <- function(xc, clusters = NULL){
       counts
     }
     counts = count.support(b)
-    while(length(counts) >= 8 && any(counts < 3)){
+    while(length(counts) > 1L && length(counts) >= min.bins && any(counts < 3)){
       # Merge the first undersized bin with the next, or the previous bin at the end.
       small.bin = which(counts < 3)[1]
       neighbor = if(small.bin < length(counts)) small.bin + 1L else small.bin - 1L
@@ -125,9 +122,9 @@ curvature_strata <- function(xc, clusters = NULL){
       b = match(b, sort(unique(b)))
       counts = count.support(b)
     }
-    if(length(counts) < 8 || any(counts < 3)){
+    if(length(counts) < min.bins || any(counts < 3)){
       stop("Automatic validation of the linear CATE assumptions requires being able to create ",
-           "at least 8 distinct strata of the running variable on each side of the cutoff, ",
+           "at least ", min.bins, " distinct strata of the running variable on each side of the cutoff, ",
            "with at least 3 datapoints each",
            if(!is.null(clusters)) " and at least 3 distinct clusters each",
            ". To proceed, please set the diff.curvatures argument in ",
@@ -136,6 +133,97 @@ curvature_strata <- function(xc, clusters = NULL){
     bins[i] = 2 * b + side
   }
   bins
+}
+
+# Compare a cubic with additional bin indicators. An unestimable comparison
+# returns NA, so it cannot be mistaken for a GOF nonrejection.
+cubic_gof_pvalue <- function(y, Z, bins, clusters = NULL){
+  levels = sort(unique(bins))
+  # Bin IDs are even on the left and odd on the right: omit one per side.
+  first = tapply(levels, levels %% 2, min)
+  X = cbind(Z, 1 * outer(bins, setdiff(levels, first), `==`))
+  fit = qr(X)
+  columns = sort(fit$pivot[seq_len(fit$rank)])
+  test = which(columns > ncol(Z))
+  if(!length(test) || nrow(X) <= length(columns)) return(NA_real_)
+  X = X[, columns, drop = FALSE]
+  fit = qr(X)
+  b = qr.coef(fit, y)
+  r = qr.resid(fit, y)
+  bread = chol2inv(qr.R(fit))
+  if(is.null(clusters)){
+    h = rowSums(qr.Q(fit)^2)
+    if(any(1 - h <= 1e-8)) return(NA_real_)
+    V = bread %*% crossprod(X * (r/(1 - h))) %*% bread
+  } else {
+    V = cluster_vcov(X, r, clusters, bread)
+  }
+  if(any(!is.finite(V)) || any(diag(V)[test] <= 0)) return(NA_real_)
+  p = tryCatch(curvature_wald_pvalue(b, V, test, clusters),
+               error = function(e) NA_real_)
+  if(is.finite(p)) p else NA_real_
+}
+
+# Shrink only after GOF rejection, keeping the original sample-size floor and
+# whole distance ties. Returned indices also align clusters for the final SE.
+adaptive_cubic_fit <- function(y, xc, clusters = NULL, common.curvature = FALSE){
+  fit_at = function(i){
+    data = data.frame(y = y[i], xc = xc[i], w = as.numeric(xc[i] >= 0))
+    if(common.curvature) stats::lm(y ~ w * xc + I(xc^2) + I(xc^3), data = data) else
+      stats::lm(y ~ xc + I(xc^2) + I(xc^3), data = data)
+  }
+  check_gof = function(fit, i){
+    bins = tryCatch(curvature_strata(xc[i], clusters[i], min.bins = 1L),
+                    error = function(e) NULL)
+    p = if(is.null(bins)) NA_real_ else
+      cubic_gof_pvalue(y[i], stats::model.matrix(fit), bins, clusters[i])
+    data.frame(n = length(i), unique = length(unique(xc[i])),
+               window = max(abs(xc[i])), gof.pvalue = p)
+  }
+  n0 = length(y)
+  indices = seq_len(n0)
+  fit = fit_at(indices)
+  if(fit$rank < length(stats::coef(fit)) || stats::df.residual(fit) < 1L)
+    stop("Insufficient running-variable support for a cubic pilot; ",
+         "change seed/max.window or supply Lipschitz.constant.", call. = FALSE)
+  if(!is.null(clusters) && length(unique(clusters)) < 2L)
+    stop("A cubic pilot requires at least two clusters; supply Lipschitz.constant.", call. = FALSE)
+  history = check_gof(fit, indices)
+  pvalue = history$gof.pvalue
+  stop.reason = NULL
+  candidate.n = candidate.unique = candidate.window = NA_real_
+
+  while(!is.na(pvalue) && pvalue <= 0.01){
+    target = floor(0.8 * length(indices))
+    radii = sort(unique(abs(xc[indices])))
+    counts = tabulate(match(abs(xc[indices]), radii))
+    eligible = which(cumsum(counts) <= target)
+    if(!length(eligible)) {stop.reason = "no_smaller_window"; break}
+    candidate.window = radii[max(eligible)]
+    candidate = indices[abs(xc[indices]) <= candidate.window]
+    candidate.n = length(candidate)
+    candidate.unique = length(unique(xc[candidate]))
+    if(candidate.n < n0^0.9 || candidate.unique < 6L){
+      stop.reason = "sample_or_support_floor"; break
+    }
+    if(!is.null(clusters) && length(unique(clusters[candidate])) < 2L){
+      stop.reason = "insufficient_candidate_clusters"; break
+    }
+    candidate.fit = fit_at(candidate)
+    if(candidate.fit$rank < length(stats::coef(candidate.fit))){
+      stop.reason = "rank_deficient_candidate"; break
+    }
+    indices = candidate
+    fit = candidate.fit
+    history = rbind(history, check_gof(fit, indices))
+    pvalue = utils::tail(history$gof.pvalue, 1)
+  }
+  if(is.null(stop.reason)) stop.reason = if(is.na(pvalue)) "gof_unavailable" else "gof_passed"
+  list(fit = fit, indices = indices, n0 = n0, n = length(indices),
+       unique = length(unique(xc[indices])), window = max(abs(xc[indices])),
+       gof.pvalue = pvalue, stop.reason = stop.reason, history = history,
+       candidate.n = candidate.n, candidate.unique = candidate.unique,
+       candidate.window = candidate.window)
 }
 
 # Select the full model by five-fold prediction error, then test removing its
