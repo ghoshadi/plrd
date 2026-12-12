@@ -52,61 +52,6 @@ test_that("common and separate cubic pilot bounds use clustered coefficient SEs"
   expect_error(cubic_coefficient(sparse, clusters[1:3]), "support for a clustered cubic")
 })
 
-test_that("clustered curvature validation preserves the merged strata requirements", {
-  for(counts in list(rep(10, 8), c(rep(10, 8), 1), c(rep(10, 6), 9, 1, 8, 2))) {
-    x = rep(seq_along(counts)/length(counts), counts)
-    x = c(-x, x)
-    y = withr::with_seed(731, rnorm(length(x)))
-    groups = rep(seq_len(length(x)/2), each = 2)
-    expect_error(pretest_for_diff_curv(y, x, .001, 400, groups), NA)
-  }
-  x = c(-seq_len(80)/80, seq_len(80)/80)
-  y = withr::with_seed(731, rnorm(length(x)))
-  expect_error(pretest_for_diff_curv(y, x, .001, 400, rep(1:80, each = 2)), NA)
-  for(counts in list(rep(100, 3), rep(20, 7), rep(2, 8), rep(1, 14))) {
-    x = rep(seq_along(counts)/length(counts), counts)
-    x = c(-x, x)
-    expect_error(pretest_for_diff_curv(rep(0, length(x)), x, .001, 400, seq_along(x)),
-                 "at least 8 distinct strata", fixed = TRUE)
-  }
-  x = rep(c(-(1:8)/8, (0:7)/8), each = 10)
-  y = withr::with_seed(731, rnorm(length(x)))
-  groups = rep(seq_len(length(x)/2), each = 2)
-  expect_error(pretest_for_diff_curv(y, x, .001, 400, groups), NA)
-  x[x == 0] = -.01
-  expect_error(pretest_for_diff_curv(y, x, .001, 400, groups), "at least 8 distinct strata", fixed = TRUE)
-})
-
-test_that("unidentified clustered omnibus tests give an actionable error", {
-  x = rep(c(-(1:8)/8, (1:8)/8), each = 10)
-  y = withr::with_seed(731, rnorm(length(x)))
-  expect_error(pretest_for_diff_curv(y, x, .001, 400, rep(1:4, length.out = length(x))),
-               "set diff.curvatures explicitly", fixed = TRUE)
-})
-
-test_that("the goodness-of-fit branch passes cluster labels to the bias-aware fallback", {
-  x = rep(c(-(1:8)/8, (1:8)/8), each = 10)
-  y = withr::with_seed(731, rnorm(length(x)))
-  groups = rep(seq_len(length(x)/2), each = 2)
-  calls = 0L; seen = NULL
-  probe.env = new.env(parent = environment(pretest_for_diff_curv))
-  probe.env$curvature_wald_pvalue = function(...) {
-    calls <<- calls + 1L
-    if(calls == 1L) 1 else 0
-  }
-  fallback = bias_aware_pretest
-  body(fallback) = quote({
-    seen <<- clusters
-    FALSE
-  })
-  environment(fallback) = environment()
-  probe.env$bias_aware_pretest = fallback
-  probe = pretest_for_diff_curv
-  environment(probe) = probe.env
-  expect_identical(probe(y, x, .001, 400, groups)$diff.curvatures, FALSE)
-  expect_identical(seen, groups)
-})
-
 test_that("the bias-aware fallback uses a signed clustered residual variance", {
   x = rep(c(-(1:8)/8, (1:8)/8), each = 10)
   groups = rep(seq_len(length(x)/2), each = 2)
@@ -124,8 +69,6 @@ test_that("the bias-aware fallback uses a signed clustered residual variance", {
 
 test_that("clustered PLRD supports fully automatic calibration reproducibly", {
   set.seed(613)
-  # The lower observation minimum can retain 100 GOF bins: use enough
-  # independent clusters to identify the joint Wald test as well.
   n.clusters = 160L
   groups = rep(seq_len(n.clusters), each = 8)
   x = runif(length(groups), -1, 1)
@@ -149,33 +92,6 @@ test_that("clustered PLRD supports fully automatic calibration reproducibly", {
     args$diff.curvatures = separate
     expect_error(do.call(plrd, args), NA)
   }
-  # Thirty observations cannot supply eight three-observation bins per side.
-  args$max.window = sort(abs(args$X))[30L]; args$diff.curvatures = NULL
-  expect_error(do.call(plrd, args), "at least 8 distinct strata", fixed = TRUE)
-})
-
-
-test_that("both curvature comparisons receive a clustered covariance", {
-  x = rep(c(-(1:8)/8, (1:8)/8), each = 10)
-  y = withr::with_seed(731, rnorm(length(x)))
-  groups = rep(seq_len(length(x)/2), each = 2)
-  original = cluster_vcov
-  seen = list()
-  probe.env = new.env(parent = environment(pretest_for_diff_curv))
-  probe.env$cluster_vcov = function(X, r, clusters, bread) {
-    got = original(X, r, clusters, bread)
-    expected = dense_cluster_vcov(X, r, clusters)
-    expect_equal(unname(got), unname(expected), tolerance = 1e-8)
-    seen[[length(seen) + 1L]] <<- clusters
-    got
-  }
-  probe.env$curvature_wald_pvalue = function(...) 1
-  probe = pretest_for_diff_curv
-  environment(probe) = probe.env
-  probe(y, x, .001, 400, groups)
-  expect_length(seen, 2)
-  expect_identical(seen[[1]], groups)
-  expect_identical(seen[[2]], groups)
 })
 
 

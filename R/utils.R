@@ -138,54 +138,85 @@ curvature_strata <- function(xc, clusters = NULL){
   bins
 }
 
-# Pre-test for diff.curvatures. An HC3 (or clustered) Wald test compares separate cubics on the two sides with a common
-# quadratic and cubic term. A goodness-of-fit check of the separate cubics decides whether the Wald test is used;
-# when the check rejects, bias_aware_pretest decides instead.
+# Select the full model by five-fold prediction error, then test removing its
+# quadratic interaction. The same selected spline is used under both models.
 pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket, clusters = NULL){
-  W = as.numeric(xc >= 0)
-  bins = curvature_strata(xc, clusters)
-
-  # HC3 Wald test that the quadratic and cubic terms of the separate cubics are equal on the two sides
-  X = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3, W * xc^3)
-  fit = qr(X)
-  b = qr.coef(fit, y)
-  r = qr.resid(fit, y)
-  h = rowSums(qr.Q(fit)^2)
-  bread = chol2inv(qr.R(fit))
-  V = if(is.null(clusters)) bread %*% crossprod(X * ifelse(1 - h > 1e-8, r/pmax(1 - h, 1e-8), 0)) %*% bread else
-    cluster_vcov(X, r, clusters, bread)
-  k = c(6, 8)
-  wald.pvalue = curvature_wald_pvalue(b, V, k, clusters)
-  cubic.differs = isTRUE(wald.pvalue <= signif.curvature)
-
-  # goodness-of-fit check: separate cubics plus bin indicators, on the validated bins;
-  # HC3 Wald test that the bin indicators left after dropping collinear columns are zero
-  keep = tabulate(bins)[bins] > 1
-  Z = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3, W * xc^3)[keep, ]
-  lev = sort(unique(bins[keep]))
-  first = tapply(lev, lev %% 2, min)
-  M = cbind(Z, 1 * outer(bins[keep], setdiff(lev, first), `==`))
-  fit = qr(M)
-  cols = sort(fit$pivot[seq_len(fit$rank)])
-  test = match(cols[cols > ncol(Z)], cols)
-  pvalue = 1
-  if(length(test) > 0 && sum(keep) > length(cols)){
-    M = M[, cols, drop = FALSE]
-    fit = qr(M)
-    b = qr.coef(fit, y[keep])
-    r = qr.resid(fit, y[keep])
-    h = rowSums(qr.Q(fit)^2)
-    bread = chol2inv(qr.R(fit))
-    V = if(is.null(clusters)) bread %*% crossprod(M * ifelse(1 - h > 1e-8, r/pmax(1 - h, 1e-8), 0)) %*% bread else
-      cluster_vcov(M, r, clusters[keep], bread)
-    pvalue = curvature_wald_pvalue(b, V, test, clusters[keep])
+  fit_curvature_spline <- function(y, xc, spline.df) {
+    boundary = range(xc)
+    knots = stats::quantile(xc, seq_len(spline.df - 1L)/spline.df, names = FALSE)
+    if(anyDuplicated(knots) || any(knots <= boundary[1] | knots >= boundary[2]))
+      return(NULL)
+    data = data.frame(y = y, xc = xc, w = as.numeric(xc >= 0))
+    fit = stats::lm(y ~ splines::ns(xc, knots = knots, Boundary.knots = boundary) +
+                     w + I(w * xc) + I(w * xc^2), data = data)
+    if(fit$rank < length(stats::coef(fit)) || stats::df.residual(fit) < 1L)
+      return(NULL)
+    fit
   }
 
-  # The bias-aware fallback uses its own significance level, independent of
-  # the cubic Wald and goodness-of-fit comparisons above.
-  diff.curvatures = if(pvalue > signif.curvature) cubic.differs else
-    bias_aware_pretest(y, xc, num.bucket = num.bucket, clusters = clusters)
-  list(diff.curvatures = diff.curvatures, separate.cubics = diff.curvatures || cubic.differs)
+  unavailable = paste("Automatic curvature selection needs enough support for five-fold spline fits;",
+                      "set diff.curvatures explicitly.")
+  scale = max(abs(xc))
+  if(!is.finite(scale) || scale == 0) stop(unavailable, call. = FALSE)
+  xc = xc/scale
+  groups = if(is.null(clusters)) seq_along(y) else match(clusters, unique(clusters))
+  n.groups = max(groups)
+  if(n.groups < 5L)
+    stop("Five-fold curvature selection needs at least five independent observations or clusters; ",
+         "set diff.curvatures explicitly.", call. = FALSE)
+  folds = withr::with_seed(42, sample(rep(1:5, length.out = n.groups)))[groups]
+
+  spline.df = 4:7
+  cv.error = rep(Inf, length(spline.df))
+  full.fits = vector("list", length(spline.df))
+  for(j in seq_along(spline.df)) {
+    full.fits[j] = list(fit_curvature_spline(y, xc, spline.df[j]))
+    if(is.null(full.fits[[j]])) next
+    error = numeric(5)
+    for(fold in 1:5) {
+      test = folds == fold
+      fit = fit_curvature_spline(y[!test], xc[!test], spline.df[j])
+      if(is.null(fit)) {
+        error[] = Inf
+        break
+      }
+      newdata = data.frame(xc = xc[test], w = as.numeric(xc[test] >= 0))
+      prediction = stats::predict(fit, newdata)
+      if(any(!is.finite(prediction))) {
+        error[] = Inf
+        break
+      }
+      error[fold] = sum((y[test] - prediction)^2)
+    }
+    cv.error[j] = sum(error)/length(y)
+  }
+  if(all(!is.finite(cv.error))) stop(unavailable, call. = FALSE)
+  best = which.min(cv.error) # Ties favor the smaller spline.
+  fit = full.fits[[best]]
+
+  X = stats::model.matrix(fit)
+  residual = stats::residuals(fit)
+  bread = chol2inv(qr.R(fit$qr))
+  pivot = order(fit$qr$pivot)
+  bread = bread[pivot, pivot, drop = FALSE]
+  if(is.null(clusters)) {
+    leverage = stats::hatvalues(fit)
+    if(any(1 - leverage < 1e-8)) stop(unavailable, call. = FALSE)
+    V = bread %*% crossprod(X * (residual/(1 - leverage))) %*% bread
+    df2 = stats::df.residual(fit)
+  } else {
+    V = cluster_vcov(X, residual, clusters, bread)
+    df2 = n.groups - 1L
+  }
+  quadratic = match("I(w * xc^2)", names(stats::coef(fit)))
+  variance = V[quadratic, quadratic]
+  if(!is.finite(variance) || variance <= 0) stop(unavailable, call. = FALSE)
+  statistic = unname(stats::coef(fit)[quadratic]^2/variance)
+  p.value = stats::pf(statistic, 1, df2, lower.tail = FALSE)
+  diff.curvatures = p.value <= signif.curvature
+  list(diff.curvatures = diff.curvatures, separate.cubics = diff.curvatures, p.value = p.value,
+       spline.df = spline.df[best], cv.error = stats::setNames(cv.error, spline.df),
+       statistic = statistic, df1 = 1L, df2 = df2)
 }
 
 # Bias-aware test that the second derivatives on the two sides of the threshold are equal. The weights

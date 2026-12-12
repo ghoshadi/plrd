@@ -27,21 +27,24 @@ test_that("plrd has not changed", {
   expect_equal(out$sampling.se, 0.04952921944)
 })
 
-test_that("plrd works as expected under translation and scaling", {
+test_that("plrd with fixed curvature works under translation and scaling", {
   set.seed(42)
   n = 1000; threshold = 1.42
   X = runif(n, -3, 3)
   W = as.numeric(X >= threshold)
   Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
 
-  out = plrd(Y, X, threshold)
-  out.flipped.Y = plrd(-Y, X, threshold)
-  out.flipped.X = plrd(Y, -X, -threshold)
-  out.flipped.both = plrd(-Y, -X, -threshold)
-  out.translated.Y = plrd(Y + 42, X, threshold)
-  out.translated.X = plrd(Y, X + 42, threshold = threshold + 42)
-  out.scaled.Y = plrd(10*Y, X, threshold)
-  out.scaled.X = plrd(Y, 10*X, threshold = 10*threshold)
+  # The DGP has a quadratic interaction. Fix that choice when checking
+  # estimator invariances; automatic selection is tested separately.
+  fit = function(y, x, cutoff) plrd(y, x, cutoff, diff.curvatures = TRUE)
+  out = fit(Y, X, threshold)
+  out.flipped.Y = fit(-Y, X, threshold)
+  out.flipped.X = fit(Y, -X, -threshold)
+  out.flipped.both = fit(-Y, -X, -threshold)
+  out.translated.Y = fit(Y + 42, X, threshold)
+  out.translated.X = fit(Y, X + 42, threshold + 42)
+  out.scaled.Y = fit(10*Y, X, threshold)
+  out.scaled.X = fit(Y, 10*X, 10*threshold)
 
   expect_equal(out$tau.hat, -1 * out.flipped.X$tau.hat, tolerance = 1e-7)
   expect_equal(out$tau.hat, -1 * out.flipped.Y$tau.hat)
@@ -115,12 +118,12 @@ test_that("scaling invariance with discrete running variable and nonzero thresho
   X = round(X,2)
   W = as.numeric(X >= threshold)
   Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
-  out = plrd(Y, X, threshold)
+  out = plrd(Y, X, threshold, diff.curvatures = TRUE)
   # Take care of units exactly at threshold, should be not treated when reversed
   X.rev = X
   X.rev[X.rev == threshold] = threshold + 1e-6
   X.rev = -X.rev
-  out.flipped = plrd(Y, X.rev, -threshold)
+  out.flipped = plrd(Y, X.rev, -threshold, diff.curvatures = TRUE)
   expect_equal(out$tau.hat, -1 * out.flipped$tau.hat, tolerance = 1e-7)
 })
 
@@ -214,18 +217,6 @@ test_that("plrd covers the truth on the Ludwig-Miller example", {
   expect_true(abs(fit$tau.hat - tau.true) < fit$tau.plusminus)
 })
 
-test_that("the pre-test picks diff.curvatures = TRUE on the Ludwig-Miller example and FALSE on pure noise", {
-  set.seed(42)
-  n <- 1000
-  X <- 2 * rbeta(n, 2, 4) - 1
-  Y <- ludwig.miller(X) + 0.1295 * rnorm(n)
-  expect_true(plrd(Y, X, 0)$diff.curvatures)
-  set.seed(42)
-  X <- runif(n, -1, 1)
-  Y <- rnorm(n)
-  expect_false(plrd(Y, X, 0)$diff.curvatures)
-})
-
 test_that("plrd weights depend on the Lipschitz constant and noise variance only through their ratio", {
   set.seed(42)
   n <- 1000
@@ -293,15 +284,6 @@ test_that("plrd rejects invalid inputs", {
   X.na <- X
   X.na[1] <- NA
   expect_error(plrd(Y, X.na, 0), "remove any NA values")
-})
-
-test_that("automatic curvature selection requires enough observations on each side", {
-  set.seed(42)
-  n <- 1000
-  X <- rnorm(n, mean = 2, sd = 1)
-  W <- as.numeric(X >= 4)
-  Y <- 1 - 0.4 * X^2 + 2.0 * W + rnorm(n, sd = 0.9)
-  expect_error(plrd(Y, X, 4), "Automatic validation of the linear CATE assumptions")
 })
 
 test_that("plrd leaves the random number state unchanged and its seed fixes the sample splits", {

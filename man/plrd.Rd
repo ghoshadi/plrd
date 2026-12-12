@@ -14,7 +14,7 @@ plrd(
   sigma.sq = NULL,
   alpha = 0.95,
   diff.curvatures = NULL,
-  signif.curvature = 0.001,
+  signif.curvature = 0.01,
   bin.width = NULL,
   num.bucket = 400,
   use.spline = TRUE,
