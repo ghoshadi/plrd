@@ -5,6 +5,37 @@ adaptive_cubic_with_gof <- function(gof) {
   probe
 }
 
+test_that("adaptive cubic tuning parameters control the reduction rule", {
+  probe <- adaptive_cubic_with_gof(function(...) .03)
+  x <- seq_len(1000)/1000
+  y <- sin(x)
+  expect_equal(probe(y, x)$n, 1000)
+  tuned <- probe(y, x, signif.gof = .05, shrink.fraction = .5,
+                 sample.size.exponent = .8)
+  expect_equal(tuned$history$n, c(1000, 500))
+  supported <- probe(y, x, signif.gof = .05, shrink.fraction = .5,
+                     sample.size.exponent = .8, min.distinct.x = 501L)
+  expect_equal(supported$n, 1000)
+  expect_identical(supported$stop.reason, "sample_or_support_floor")
+
+  groups <- c(rep(1:2, 250), rep(3:4, 250))
+  grouped <- probe(y, x, clusters = groups, signif.gof = .05,
+                   shrink.fraction = .5, sample.size.exponent = .8,
+                   min.clusters = 3L)
+  expect_equal(grouped$n, 1000)
+  expect_identical(grouped$stop.reason, "insufficient_candidate_clusters")
+  expect_error(probe(y, x, shrink.fraction = 1), "strictly between 0 and 1")
+  expect_error(probe(y, x, min.clusters = 1), "at least 2")
+
+  # Relaxed support settings must still leave residual degrees of freedom.
+  small.x <- seq_len(128)/128
+  small <- probe(sin(small.x), small.x, signif.gof = .05,
+                  shrink.fraction = .5, sample.size.exponent = 0,
+                  min.distinct.x = 4L)
+  expect_equal(small$n, 8)
+  expect_identical(small$stop.reason, "no_candidate_residual_df")
+})
+
 test_that("rejected pilots retain the initial sample floor and whole score ties", {
   reject <- adaptive_cubic_with_gof(function(...) 0)
   x <- seq_len(1000)/1000
@@ -34,7 +65,7 @@ test_that("rejected pilots retain the initial sample floor and whole score ties"
 
   # A joint window cannot remove the side needed for its intercept and slope.
   x <- c(-rep(8:9, each = 100), rep(1:7, length.out = 800))
-  singular <- reject(sin(seq_along(x)), x, common.curvature = TRUE)
+  singular <- reject(sin(seq_along(x)), x, include.discontinuity.at.cutoff = TRUE)
   expect_identical(singular$stop.reason, "rank_deficient_candidate")
   expect_identical(singular$indices, seq_along(x))
 })
@@ -90,5 +121,5 @@ test_that("an unavailable goodness-of-fit comparison stops without passing", {
   expect_identical(grouped$stop.reason, "gof_unavailable")
   expect_true(is.na(grouped$gof.pvalue))
   expect_error(adaptive_cubic_fit(seq_len(9), rep(1:3, each = 3)), "support for a cubic pilot")
-  expect_error(adaptive_cubic_fit(seq_len(20), seq_len(20), rep(1, 20)), "at least two clusters")
+  expect_error(adaptive_cubic_fit(seq_len(20), seq_len(20), rep(1, 20)), "at least 2 clusters")
 })

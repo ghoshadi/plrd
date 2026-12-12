@@ -65,7 +65,7 @@ get.Lipschitz.constant <- function(y, x, threshold,
                                    diff.curvatures = FALSE, alpha.B = 0.05, clusters = NULL){
   xc = x - threshold; w = xc >= 0
   if(!diff.curvatures){
-    cubic_reg <- adaptive_cubic_fit(y, xc, clusters, common.curvature = TRUE)
+    cubic_reg <- adaptive_cubic_fit(y, xc, clusters, include.discontinuity.at.cutoff = TRUE)
     s <- cubic_coefficient(cubic_reg$fit, clusters[cubic_reg$indices])
     B <- 6 * max(abs(s[1] + stats::qnorm(alpha.B/2) * s[2]),
                  abs(s[1] - stats::qnorm(alpha.B/2) * s[2]))
@@ -166,10 +166,29 @@ cubic_gof_pvalue <- function(y, Z, bins, clusters = NULL){
 
 # Shrink only after GOF rejection, keeping the original sample-size floor and
 # whole distance ties. Returned indices also align clusters for the final SE.
-adaptive_cubic_fit <- function(y, xc, clusters = NULL, common.curvature = FALSE){
+adaptive_cubic_fit <- function(y, xc, clusters = NULL,
+                               include.discontinuity.at.cutoff = FALSE,
+                               signif.gof = 0.01, shrink.fraction = 0.8,
+                               sample.size.exponent = 0.9,
+                               min.distinct.x = 6L, min.clusters = 2L){
+  if(!is.numeric(signif.gof) || length(signif.gof) != 1L || !is.finite(signif.gof) ||
+     signif.gof < 0 || signif.gof > 1)
+    stop("'signif.gof' must be between 0 and 1.", call. = FALSE)
+  if(!is.numeric(shrink.fraction) || length(shrink.fraction) != 1L || !is.finite(shrink.fraction) ||
+     shrink.fraction <= 0 || shrink.fraction >= 1)
+    stop("'shrink.fraction' must be strictly between 0 and 1.", call. = FALSE)
+  if(!is.numeric(sample.size.exponent) || length(sample.size.exponent) != 1L ||
+     !is.finite(sample.size.exponent) || sample.size.exponent < 0)
+    stop("'sample.size.exponent' must be nonnegative and finite.", call. = FALSE)
+  if(!is.numeric(min.distinct.x) || length(min.distinct.x) != 1L || !is.finite(min.distinct.x) ||
+     min.distinct.x < 1 || min.distinct.x != floor(min.distinct.x))
+    stop("'min.distinct.x' must be a positive integer.", call. = FALSE)
+  if(!is.numeric(min.clusters) || length(min.clusters) != 1L || !is.finite(min.clusters) ||
+     min.clusters < 2 || min.clusters != floor(min.clusters))
+    stop("'min.clusters' must be an integer of at least 2.", call. = FALSE)
   fit_at = function(i){
     data = data.frame(y = y[i], xc = xc[i], w = as.numeric(xc[i] >= 0))
-    if(common.curvature) stats::lm(y ~ w * xc + I(xc^2) + I(xc^3), data = data) else
+    if(include.discontinuity.at.cutoff) stats::lm(y ~ w * xc + I(xc^2) + I(xc^3), data = data) else
       stats::lm(y ~ xc + I(xc^2) + I(xc^3), data = data)
   }
   check_gof = function(fit, i){
@@ -186,15 +205,15 @@ adaptive_cubic_fit <- function(y, xc, clusters = NULL, common.curvature = FALSE)
   if(fit$rank < length(stats::coef(fit)) || stats::df.residual(fit) < 1L)
     stop("Insufficient running-variable support for a cubic pilot; ",
          "change seed/max.window or supply Lipschitz.constant.", call. = FALSE)
-  if(!is.null(clusters) && length(unique(clusters)) < 2L)
-    stop("A cubic pilot requires at least two clusters; supply Lipschitz.constant.", call. = FALSE)
+  if(!is.null(clusters) && length(unique(clusters)) < min.clusters)
+    stop("A cubic pilot requires at least ", min.clusters, " clusters; supply Lipschitz.constant.", call. = FALSE)
   history = check_gof(fit, indices)
   pvalue = history$gof.pvalue
   stop.reason = NULL
   candidate.n = candidate.unique = candidate.window = NA_real_
 
-  while(!is.na(pvalue) && pvalue <= 0.01){
-    target = floor(0.8 * length(indices))
+  while(!is.na(pvalue) && pvalue <= signif.gof){
+    target = floor(shrink.fraction * length(indices))
     radii = sort(unique(abs(xc[indices])))
     counts = tabulate(match(abs(xc[indices]), radii))
     eligible = which(cumsum(counts) <= target)
@@ -203,15 +222,18 @@ adaptive_cubic_fit <- function(y, xc, clusters = NULL, common.curvature = FALSE)
     candidate = indices[abs(xc[indices]) <= candidate.window]
     candidate.n = length(candidate)
     candidate.unique = length(unique(xc[candidate]))
-    if(candidate.n < n0^0.9 || candidate.unique < 6L){
+    if(candidate.n < n0^sample.size.exponent || candidate.unique < min.distinct.x){
       stop.reason = "sample_or_support_floor"; break
     }
-    if(!is.null(clusters) && length(unique(clusters[candidate])) < 2L){
+    if(!is.null(clusters) && length(unique(clusters[candidate])) < min.clusters){
       stop.reason = "insufficient_candidate_clusters"; break
     }
     candidate.fit = fit_at(candidate)
     if(candidate.fit$rank < length(stats::coef(candidate.fit))){
       stop.reason = "rank_deficient_candidate"; break
+    }
+    if(stats::df.residual(candidate.fit) < 1L){
+      stop.reason = "no_candidate_residual_df"; break
     }
     indices = candidate
     fit = candidate.fit

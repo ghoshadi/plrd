@@ -41,7 +41,7 @@ test_that("common and separate cubic pilot bounds use clustered coefficient SEs"
     6 * max(abs(b + stats::qnorm(.025)*se), abs(b - stats::qnorm(.025)*se))
   }
   eps = stats::sd(y)/(100*stats::sd(xc)^3)
-  common = adaptive_cubic_fit(y, xc, clusters, common.curvature = TRUE)
+  common = adaptive_cubic_fit(y, xc, clusters, include.discontinuity.at.cutoff = TRUE)
   left = adaptive_cubic_fit(y[!w], xc[!w], clusters[!w])
   right = adaptive_cubic_fit(y[w], xc[w], clusters[w])
   expect_equal(get.Lipschitz.constant(y, xc, 0, FALSE, clusters = clusters),
