@@ -67,12 +67,15 @@ get.Lipschitz.constant <- function(y, x, threshold,
   df = data.frame(y=y, xc=xc, w=w)
   if(!diff.curvatures){
     cubic_reg <- stats::lm(y ~ w * xc + I(xc^2) + I(xc^3), data = df)
+    s <- cbind(cubic_coefficient(cubic_reg, clusters))
   } else {
-    cubic_reg <- stats::lm(y ~ w * xc + I(xc^2) + I(xc^3) + w:I(xc^2), data = df)
+    cubic_left <- stats::lm(y ~ xc + I(xc^2) + I(xc^3), data = df, subset = !w)
+    cubic_right <- stats::lm(y ~ xc + I(xc^2) + I(xc^3), data = df, subset = w)
+    s <- cbind(cubic_coefficient(cubic_left, clusters[!w]),
+               cubic_coefficient(cubic_right, clusters[w]))
   }
-  s <- cubic_coefficient(cubic_reg, clusters)
-  B <- 6 * max(abs(s[1] + stats::qnorm(alpha.B/2) * s[2]),
-               abs(s[1] - stats::qnorm(alpha.B/2) * s[2]))
+  B <- 6 * max(abs(s[1, ] + stats::qnorm(alpha.B/2) * s[2, ]),
+               abs(s[1, ] - stats::qnorm(alpha.B/2) * s[2, ]))
   eps = stats::sd(y)/(100*(stats::sd(x)^3))
   max(B, eps)
 }

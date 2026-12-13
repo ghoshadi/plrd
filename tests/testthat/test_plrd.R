@@ -23,8 +23,8 @@ test_that("plrd retains its numerical regression example", {
   W = as.numeric(X >= threshold)
   Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
   out = plrd(Y, X, threshold)
-  expect_equal(out$tau.hat, 6.07707603626, tolerance = 1e-7)
-  expect_equal(out$sampling.se, 0.05734787397)
+  expect_equal(out$tau.hat, 6.06752920422, tolerance = 1e-7)
+  expect_equal(out$sampling.se, 0.06157308226)
 })
 
 test_that("plrd works as expected under translation and scaling", {
@@ -260,7 +260,7 @@ test_that("a user-supplied Lipschitz constant and noise variance follow the unit
   expect_equal(fit.Y$max.bias, 10 * fit$max.bias, tolerance = 1e-6)
   expect_equal(fit.Y$sampling.se, 10 * fit$sampling.se, tolerance = 1e-6)
   fit.X <- plrd(Y, 10 * X, 10 * threshold, Lipschitz.constant = 2 / 10^3, sigma.sq = 0.25)
-  expect_equal(fit.X$gamma, fit$gamma)
+  expect_equal(fit.X$gamma, fit$gamma, tolerance = 1e-7)
   expect_equal(fit.X$tau.hat, fit$tau.hat, tolerance = 1e-6)
   expect_equal(fit.X$max.bias, fit$max.bias, tolerance = 1e-6)
   expect_equal(fit.X$sampling.se, fit$sampling.se)

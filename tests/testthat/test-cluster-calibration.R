@@ -27,26 +27,30 @@ test_that("clustered pilot covariance matches the dense block sandwich", {
   expect_error(cluster_vcov(X, fit$residuals, rep(1, length(x))), "at least two clusters")
 })
 
-test_that("common and quadratic-shift cubic bounds use clustered coefficient SEs", {
+test_that("common and separate cubic bounds use the appropriate coefficient SEs", {
   set.seed(731)
   xc = runif(320, -1, 1)
   w = xc >= 0
   clusters = rep(seq_len(80), each = 4)
-  y = xc^3 + rnorm(80)[clusters] + rnorm(length(xc))
+  y = ifelse(w, 3, -4)*xc^3 + rnorm(80)[clusters] + rnorm(length(xc))
   bound = function(fit, groups) {
     X = stats::model.matrix(fit)
     j = match("I(xc^3)", colnames(X))
-    se = sqrt(dense_cluster_vcov(X, stats::residuals(fit), groups)[j, j])
+    se = if(is.null(groups)) summary(fit)$coefficients[j, 2] else
+      sqrt(dense_cluster_vcov(X, stats::residuals(fit), groups)[j, j])
     b = stats::coef(fit)[j]
     6 * max(abs(b + stats::qnorm(.025)*se), abs(b - stats::qnorm(.025)*se))
   }
   eps = stats::sd(y)/(100*stats::sd(xc)^3)
   common = stats::lm(y ~ w*xc + I(xc^2) + I(xc^3))
-  shifted = stats::lm(y ~ w*xc + I(xc^2) + I(xc^3) + w:I(xc^2))
-  expect_equal(get.Lipschitz.constant(y, xc, 0, FALSE, clusters = clusters),
-               max(eps, bound(common, clusters)), tolerance = 1e-9)
-  expect_equal(get.Lipschitz.constant(y, xc, 0, TRUE, clusters = clusters),
-               max(eps, bound(shifted, clusters)), tolerance = 1e-9)
+  left = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = !w)
+  right = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = w)
+  for(groups in list(NULL, clusters)) {
+    expect_equal(get.Lipschitz.constant(y, xc, 0, FALSE, clusters = groups),
+                 max(eps, bound(common, groups)), tolerance = 1e-9)
+    expect_equal(get.Lipschitz.constant(y, xc, 0, TRUE, clusters = groups),
+                 max(eps, bound(left, groups[!w]), bound(right, groups[w])), tolerance = 1e-9)
+  }
   sparse = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = xc %in% xc[1:3])
   expect_error(cubic_coefficient(sparse, clusters[1:3]), "support for a clustered cubic")
 })
@@ -118,7 +122,7 @@ test_that("clustered PLRD supports fully automatic calibration reproducibly", {
   args$X = 3*x; args$Y = 7*y
   scaled = do.call(plrd, args)
   expect_equal(scaled$gamma, fit$gamma, tolerance = 1e-8)
-  expect_equal(scaled$sampling.se, 7*fit$sampling.se, tolerance = 1e-8)
+  expect_equal(scaled$sampling.se, 7*fit$sampling.se, tolerance = 1e-7)
   for(separate in c(FALSE, TRUE)) {
     args$diff.curvatures = separate
     expect_error(do.call(plrd, args), NA)

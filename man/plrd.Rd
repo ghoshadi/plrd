@@ -51,7 +51,8 @@ If fewer than five are available on either side, supply max.window explicitly.}
 \item{diff.curvatures}{Set true if user believes the curvatures are different before and after the threshold c.
 If NULL, an HC3 F-test checks the quadratic treatment interaction in a
 common cubic with unrestricted treatment intercept and slope. With clusters,
-the test uses the existing cluster sandwich and cluster degrees of freedom.}
+the test uses the existing cluster sandwich and cluster degrees of freedom.
+When TRUE, the Lipschitz bound is the larger of separate left/right cubic bounds.}
 
 \item{signif.curvature}{Significance level of the curvature F-test. Default is 0.01.}
 

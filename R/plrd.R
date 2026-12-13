@@ -20,6 +20,7 @@
 #' If NULL, an HC3 F-test checks the quadratic treatment interaction in a
 #' common cubic with unrestricted treatment intercept and slope. With clusters,
 #' the test uses the existing cluster sandwich and cluster degrees of freedom.
+#' When TRUE, the Lipschitz bound is the larger of separate left/right cubic bounds.
 #' @param signif.curvature Significance level of the curvature F-test. Default is 0.01.
 #' @param bin.width Bin width for discrete approximation.
 #' @param num.bucket Number of bins for discrete approximation. Can only be used if bin.width = NULL.
