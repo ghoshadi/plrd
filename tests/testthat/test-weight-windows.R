@@ -34,7 +34,7 @@ test_that("weights-only plots do not require an outcome spline", {
   set.seed(12)
   X <- rep(c(-3, -2, -1, 1, 2, 3), each = 100)
   Y <- 2 * (X >= 0) + rnorm(length(X))
-  fit <- plrd(Y, X, 0, Lipschitz.constant = 1, sigma.sq = 1,
+  fit <- plrd(Y, X, 0, max.window = 3, Lipschitz.constant = 1, sigma.sq = 1,
               diff.curvatures = TRUE)
   expect_error(plot(fit), "spline.df")
   expect_no_error(coordinates <- plot(fit, type = "weights", spline.df = 1,
@@ -49,7 +49,7 @@ test_that("outcome plots support a zero-radius treated window", {
   set.seed(18)
   X <- c(runif(900, -1, 1), rep(0, 100))
   Y <- 2 * (X >= 0) + X + rnorm(length(X))
-  expect_message(fit <- plrd(Y, X, 0, Lipschitz.constant = 1, sigma.sq = 1,
+  expect_message(fit <- plrd(Y, X, 0, max.window = 1, Lipschitz.constant = 1, sigma.sq = 1,
                              diff.curvatures = FALSE), "equal to the threshold")
   expect_no_error(coordinates <- plot(fit, percentage.cumulative.weights = .001))
   expect_equal(coordinates$gamma$weight_window[2], 0)

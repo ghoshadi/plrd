@@ -14,7 +14,7 @@ plrd(
   sigma.sq = NULL,
   alpha = 0.95,
   diff.curvatures = NULL,
-  signif.curvature = 0.001,
+  signif.curvature = 0.01,
   bin.width = NULL,
   num.bucket = 400,
   use.spline = TRUE,
@@ -36,7 +36,8 @@ plrd(
 \item{W}{The treatment indicator. Only sharp RD is supported for now, so supplied
 indicators must match \code{X >= threshold} or execution halts. Default is NULL.}
 
-\item{max.window}{A reasonable window for estimating the Lipschitz bound on curvature accurately. Default is the whole range.}
+\item{max.window}{Maximum distance from the cutoff used for calibration and estimation.
+Default is the MSERD cubic-pilot bandwidth d_bw_d from rdrobust.}
 
 \item{Lipschitz.constant}{A Lipschitz bound for the second derivative of mu_w(x) = E(Y(w) | X = x).}
 
@@ -45,15 +46,11 @@ indicators must match \code{X >= threshold} or execution halts. Default is NULL.
 \item{alpha}{Coverage probability of confidence intervals.}
 
 \item{diff.curvatures}{Set true if user believes the curvatures are different before and after the threshold c.
-If NULL, we run a pre-test as described in the paper. Its goodness-of-fit
-check requires at least eight strata on each side of the cutoff, with at
-least three observations per stratum and, when clusters are supplied, at
-least three distinct clusters represented in each stratum. Adjacent strata
-are merged to meet these minimums within max.window.}
+If NULL, an HC3 F-test checks the quadratic treatment interaction in a
+common cubic with unrestricted treatment intercept and slope. With clusters,
+the test uses the existing cluster sandwich and cluster degrees of freedom.}
 
-\item{signif.curvature}{Significance level for the cubic Wald and goodness-of-fit
-tests used when diff.curvatures = NULL. The bias-aware fallback uses significance
-level 0.1 independently of this argument.}
+\item{signif.curvature}{Significance level of the curvature F-test. Default is 0.01.}
 
 \item{bin.width}{Bin width for discrete approximation.}
 

@@ -1,54 +1,26 @@
-test_that("the bias-aware default is independent of the cubic test thresholds", {
-  x = rep(c(-(1:8)/8, (1:8)/8), each = 10)
-  y = withr::with_seed(731, rnorm(length(x)))
-  groups = rep(seq_len(length(x)/2), each = 2)
-
-  probe_tests = function(wald, gof, signif.curvature = .001, clusters = NULL) {
-    calls = 0L
-    seen = NULL
-    probe.env = new.env(parent = environment(pretest_for_diff_curv))
-    probe.env$curvature_wald_pvalue = function(...) {
-      calls <<- calls + 1L
-      if(calls == 1L) wald else gof
-    }
-    # Preserve the production default argument while observing the call.
-    fallback = bias_aware_pretest
-    body(fallback) = quote({
-      seen <<- list(level = level, num.bucket = num.bucket, clusters = clusters)
-      TRUE
-    })
-    environment(fallback) = environment()
-    probe.env$bias_aware_pretest = fallback
-    probe = pretest_for_diff_curv
-    environment(probe) = probe.env
-    result = probe(y, x, signif.curvature, 40, clusters)
-    list(result = result, fallback = seen, calls = calls)
-  }
-
-  expect_identical(formals(plrd)$signif.curvature, .001)
+test_that("curvature selection uses a one-coefficient robust F-test", {
+  set.seed(731)
+  x = runif(400, -1, 1)
+  w = as.numeric(x >= 0)
+  y = .5*w + .4*w*x + .2*x^3 + .6*w*x^2 + rnorm(length(x))
+  model = stats::lm(y ~ x + I(x^2) + I(x^3) + w + w:x + w:I(x^2))
+  Z = stats::model.matrix(model)
+  j = match("I(x^2):w", colnames(Z))
+  if(is.na(j)) j = match("w:I(x^2)", colnames(Z))
+  bread = solve(crossprod(Z))
+  r = stats::residuals(model)
+  groups = rep(1:100, each = 4)
+  expect_identical(formals(plrd)$signif.curvature, .01)
   for(clusters in list(NULL, groups)) {
-    # A p-value below .1 but above .001 must not reject the cubic comparison.
-    wald = probe_tests(.05, 1, clusters = clusters)
-    expect_false(wald$result$diff.curvatures)
-    expect_false(wald$result$separate.cubics)
-    expect_null(wald$fallback)
-    expect_identical(wald$calls, 2L)
-
-    # The same intermediate p-value must not trigger the GOF fallback either.
-    gof = probe_tests(0, .05, clusters = clusters)
-    expect_true(gof$result$diff.curvatures)
-    expect_null(gof$fallback)
-
-    fallback = probe_tests(0, 0, clusters = clusters)
-    expect_true(fallback$result$diff.curvatures)
-    expect_identical(fallback$fallback$level, .1)
-    expect_identical(fallback$fallback$num.bucket, 40)
-    expect_identical(fallback$fallback$clusters, clusters)
-
-    # Customizing the earlier tests must not overwrite the fallback default.
-    custom = probe_tests(.015, .01, signif.curvature = .02, clusters = clusters)
-    expect_identical(custom$fallback$level, .1)
+    scores = if(is.null(clusters)) Z*(r/(1-stats::hatvalues(model))) else rowsum(Z*r, clusters)
+    V = bread %*% crossprod(scores) %*% bread
+    df = if(is.null(clusters)) stats::df.residual(model) else length(unique(clusters))-1
+    p = stats::pf(stats::coef(model)[j]^2/V[j, j], 1, df, lower.tail = FALSE)
+    expect_false(pretest_for_diff_curv(y, x, p/2, 40, clusters)$diff.curvatures)
+    expect_true(pretest_for_diff_curv(y, x, (1+p)/2, 40, clusters)$diff.curvatures)
   }
+  x = rep(c(-.9, -.6, -.3, .1, .3, .5, .7), c(1, 5, 5, 5, 5, 5, 5))
+  expect_error(pretest_for_diff_curv(rnorm(length(x)), x, .01, 40), "Unit leverage")
 })
 
 test_that("the bias-aware default uses a ninety-percent critical interval", {

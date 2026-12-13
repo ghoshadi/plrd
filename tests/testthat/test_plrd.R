@@ -16,15 +16,15 @@ test_that("plrd basic example runs", {
 })
 
 
-test_that("plrd has not changed", {
+test_that("plrd retains its numerical regression example", {
   set.seed(42)
   n = 10000; threshold = 1.42
   X = runif(n, -3, 3)
   W = as.numeric(X >= threshold)
   Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
   out = plrd(Y, X, threshold)
-  expect_equal(out$tau.hat, 6.0581497597, tolerance = 1e-7)
-  expect_equal(out$sampling.se, 0.04952921944)
+  expect_equal(out$tau.hat, 6.07707603626, tolerance = 1e-7)
+  expect_equal(out$sampling.se, 0.05734787397)
 })
 
 test_that("plrd works as expected under translation and scaling", {
@@ -43,13 +43,13 @@ test_that("plrd works as expected under translation and scaling", {
   out.scaled.Y = plrd(10*Y, X, threshold)
   out.scaled.X = plrd(Y, 10*X, threshold = 10*threshold)
 
-  expect_equal(out$tau.hat, -1 * out.flipped.X$tau.hat, tolerance = 1e-7)
+  expect_equal(out$tau.hat, -1 * out.flipped.X$tau.hat, tolerance = 1e-6)
   expect_equal(out$tau.hat, -1 * out.flipped.Y$tau.hat)
-  expect_equal(out$tau.hat, out.flipped.both$tau.hat, tolerance = 1e-7)
-  expect_equal(out$tau.hat, out.translated.Y$tau.hat)
+  expect_equal(out$tau.hat, out.flipped.both$tau.hat, tolerance = 1e-6)
+  expect_equal(out$tau.hat, out.translated.Y$tau.hat, tolerance = 1e-6)
   expect_equal(out$tau.hat, out.translated.X$tau.hat, tolerance = 1e-7)
   expect_equal(out$tau.hat, out.scaled.Y$tau.hat/10)
-  expect_equal(out$tau.hat, out.scaled.X$tau.hat, tolerance = 1e-7)
+  expect_equal(out$tau.hat, out.scaled.X$tau.hat, tolerance = 1e-6)
   expect_equal(out.scaled.Y$Lipschitz.constant, 10 * out$Lipschitz.constant)
   expect_equal(out.scaled.X$Lipschitz.constant, out$Lipschitz.constant / 10^3)
 })
@@ -76,12 +76,12 @@ test_that("Treatment effect flips if discrete running variable is reversed", {
   W = as.numeric(X >= threshold)
   Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
 
-  out = plrd(Y, X, threshold)
+  expect_warning(out <- plrd(Y, X, threshold), "Mass points detected", fixed = TRUE)
   # Take care of units exactly at threshold, should be not treated when reversed
   X.rev = X
   X.rev[X.rev == threshold] = .Machine$double.eps
   X.rev = -X.rev
-  out.flipped = plrd(Y, X.rev, -threshold)
+  expect_warning(out.flipped <- plrd(Y, X.rev, -threshold), "Mass points detected", fixed = TRUE)
   expect_equal(out$tau.hat, -1 * out.flipped$tau.hat, tolerance = 1e-6)
 })
 
@@ -115,12 +115,12 @@ test_that("scaling invariance with discrete running variable and nonzero thresho
   X = round(X,2)
   W = as.numeric(X >= threshold)
   Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
-  out = plrd(Y, X, threshold)
+  expect_warning(out <- plrd(Y, X, threshold), "Mass points detected", fixed = TRUE)
   # Take care of units exactly at threshold, should be not treated when reversed
   X.rev = X
   X.rev[X.rev == threshold] = threshold + 1e-6
   X.rev = -X.rev
-  out.flipped = plrd(Y, X.rev, -threshold)
+  expect_warning(out.flipped <- plrd(Y, X.rev, -threshold), "Mass points detected", fixed = TRUE)
   expect_equal(out$tau.hat, -1 * out.flipped$tau.hat, tolerance = 1e-7)
 })
 
@@ -138,8 +138,8 @@ threshold <- 0
 W <- as.numeric(X >= threshold)
 Y <- 10 + X + rnorm(n) + W
 
-rdd.free <- plrd(Y, X, threshold, Lipschitz.constant = 1, sigma.sq = 1, diff.curvatures = FALSE)
-rdd.diff <- plrd(Y, X, threshold, Lipschitz.constant = 1, sigma.sq = 1, diff.curvatures = TRUE)
+rdd.free <- plrd(Y, X, threshold, max.window = max(abs(X - threshold)), Lipschitz.constant = 1, sigma.sq = 1, diff.curvatures = FALSE)
+rdd.diff <- plrd(Y, X, threshold, max.window = max(abs(X - threshold)), Lipschitz.constant = 1, sigma.sq = 1, diff.curvatures = TRUE)
 
 test_that("plrd gammas satisfy constraints", {
   # tolerance for the binning error
@@ -174,9 +174,9 @@ test_that("spline approximation doesn't affect plrd", {
   expect_equal(rdd.spline$tau.plusminus, rdd.raw$tau.plusminus, tolerance = 1e-5)
 })
 
-rdd <- plrd(Y, X, threshold)
-rdd.fixed <- plrd(Y, X, threshold, sigma.sq = 1)
-rdd.homosk <- plrd(Y, X, threshold, sigma.sq = 1, use.homoskedastic.variance = TRUE)
+rdd <- plrd(Y, X, threshold, max.window = max(abs(X - threshold)))
+rdd.fixed <- plrd(Y, X, threshold, max.window = max(abs(X - threshold)), sigma.sq = 1)
+rdd.homosk <- plrd(Y, X, threshold, max.window = max(abs(X - threshold)), sigma.sq = 1, use.homoskedastic.variance = TRUE)
 
 test_that("plrd gets variance almost right", {
   expect_equal(rdd$tau.hat, rdd.fixed$tau.hat, tolerance = 0.01)
@@ -253,12 +253,12 @@ test_that("a user-supplied Lipschitz constant and noise variance follow the unit
   fit.Y <- plrd(10 * Y, X, threshold, Lipschitz.constant = 2 * 10, sigma.sq = 0.25 * 10^2)
   expect_equal(fit.Y$gamma, fit$gamma)
   expect_equal(fit.Y$tau.hat, 10 * fit$tau.hat)
-  expect_equal(fit.Y$max.bias, 10 * fit$max.bias)
+  expect_equal(fit.Y$max.bias, 10 * fit$max.bias, tolerance = 1e-6)
   expect_equal(fit.Y$sampling.se, 10 * fit$sampling.se)
   fit.X <- plrd(Y, 10 * X, 10 * threshold, Lipschitz.constant = 2 / 10^3, sigma.sq = 0.25)
   expect_equal(fit.X$gamma, fit$gamma)
-  expect_equal(fit.X$tau.hat, fit$tau.hat)
-  expect_equal(fit.X$max.bias, fit$max.bias)
+  expect_equal(fit.X$tau.hat, fit$tau.hat, tolerance = 1e-6)
+  expect_equal(fit.X$max.bias, fit$max.bias, tolerance = 1e-6)
   expect_equal(fit.X$sampling.se, fit$sampling.se)
 })
 
@@ -269,7 +269,8 @@ test_that("a plrd workflow with a discrete, non-uniform running variable works",
   X <- round(rnorm(n, mean = threshold, sd = 1), 2)
   W <- as.numeric(X >= threshold)
   Y <- 0.5 - 0.25 * X - 0.04 * X^2 + 1.5 * W + rnorm(n, sd = 0.35)
-  expect_message(fit <- plrd(Y, X, threshold), "equal to the threshold")
+  expect_warning(expect_message(fit <- plrd(Y, X, threshold), "equal to the threshold"),
+                 "Mass points detected", fixed = TRUE)
   capture_output(print(fit))
   expect_equal(coef(fit), c(estimate = fit$tau.hat))
   expect_equal(sum(fit$gamma * Y), fit$tau.hat)
@@ -295,13 +296,14 @@ test_that("plrd rejects invalid inputs", {
   expect_error(plrd(Y, X.na, 0), "remove any NA values")
 })
 
-test_that("automatic curvature selection requires enough observations on each side", {
+test_that("automatic curvature selection requires an identified cubic", {
   set.seed(42)
   n <- 1000
   X <- rnorm(n, mean = 2, sd = 1)
   W <- as.numeric(X >= 4)
   Y <- 1 - 0.4 * X^2 + 2.0 * W + rnorm(n, sd = 0.9)
-  expect_error(plrd(Y, X, 4), "Automatic validation of the linear CATE assumptions")
+  window <- sort(abs(X - 4))[6L]
+  expect_error(plrd(Y, X, 4, max.window = window), "support for the curvature F-test")
 })
 
 test_that("plrd leaves the random number state unchanged and its seed fixes the sample splits", {

@@ -67,22 +67,12 @@ get.Lipschitz.constant <- function(y, x, threshold,
   df = data.frame(y=y, xc=xc, w=w)
   if(!diff.curvatures){
     cubic_reg <- stats::lm(y ~ w * xc + I(xc^2) + I(xc^3), data = df)
-    s <- cubic_coefficient(cubic_reg, clusters)
-    B <- 6 * max(abs(s[1] + stats::qnorm(alpha.B/2) * s[2]),
-                 abs(s[1] - stats::qnorm(alpha.B/2) * s[2]))
   } else {
-    cubic_left <- stats::lm(y ~ (xc + I(xc^2) + I(xc^3)),
-                            data = df, subset = (xc<0))
-    cubic_right <- stats::lm(y ~ (xc + I(xc^2) + I(xc^3)),
-                             data = df, subset = (xc>=0))
-    s1 <- cubic_coefficient(cubic_left, clusters[xc < 0])
-    s2 <- cubic_coefficient(cubic_right, clusters[xc >= 0])
-    B1 <- 6 * max(abs(s1[1] + stats::qnorm(alpha.B/2) * s1[2]),
-                  abs(s1[1] - stats::qnorm(alpha.B/2) * s1[2]))
-    B2 <- 6 * max(abs(s2[1] + stats::qnorm(alpha.B/2) * s2[2]),
-                  abs(s2[1] - stats::qnorm(alpha.B/2) * s2[2]))
-    B <- max(B1, B2)
+    cubic_reg <- stats::lm(y ~ w * xc + I(xc^2) + I(xc^3) + w:I(xc^2), data = df)
   }
+  s <- cubic_coefficient(cubic_reg, clusters)
+  B <- 6 * max(abs(s[1] + stats::qnorm(alpha.B/2) * s[2]),
+               abs(s[1] - stats::qnorm(alpha.B/2) * s[2]))
   eps = stats::sd(y)/(100*(stats::sd(x)^3))
   max(B, eps)
 }
@@ -138,54 +128,28 @@ curvature_strata <- function(xc, clusters = NULL){
   bins
 }
 
-# Pre-test for diff.curvatures. An HC3 (or clustered) Wald test compares separate cubics on the two sides with a common
-# quadratic and cubic term. A goodness-of-fit check of the separate cubics decides whether the Wald test is used;
-# when the check rejects, bias_aware_pretest decides instead.
+# Test the quadratic shift in a common cubic with unrestricted jump and slope.
 pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket, clusters = NULL){
   W = as.numeric(xc >= 0)
-  bins = curvature_strata(xc, clusters)
-
-  # HC3 Wald test that the quadratic and cubic terms of the separate cubics are equal on the two sides
-  X = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3, W * xc^3)
+  xc = xc/max(abs(xc))
+  X = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3)
   fit = qr(X)
+  if(fit$rank < ncol(X) || length(y) <= ncol(X))
+    stop("Insufficient running-variable support for the curvature F-test; set diff.curvatures explicitly.", call. = FALSE)
   b = qr.coef(fit, y)
   r = qr.resid(fit, y)
   h = rowSums(qr.Q(fit)^2)
+  if(is.null(clusters) && any(1 - h < 1e-10))
+    stop("Unit leverage in the curvature F-test; set diff.curvatures explicitly.", call. = FALSE)
   bread = chol2inv(qr.R(fit))
-  V = if(is.null(clusters)) bread %*% crossprod(X * ifelse(1 - h > 1e-8, r/pmax(1 - h, 1e-8), 0)) %*% bread else
+  V = if(is.null(clusters)) bread %*% crossprod(X * (r/(1 - h))) %*% bread else
     cluster_vcov(X, r, clusters, bread)
-  k = c(6, 8)
-  wald.pvalue = curvature_wald_pvalue(b, V, k, clusters)
-  cubic.differs = isTRUE(wald.pvalue <= signif.curvature)
-
-  # goodness-of-fit check: separate cubics plus bin indicators, on the validated bins;
-  # HC3 Wald test that the bin indicators left after dropping collinear columns are zero
-  keep = tabulate(bins)[bins] > 1
-  Z = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3, W * xc^3)[keep, ]
-  lev = sort(unique(bins[keep]))
-  first = tapply(lev, lev %% 2, min)
-  M = cbind(Z, 1 * outer(bins[keep], setdiff(lev, first), `==`))
-  fit = qr(M)
-  cols = sort(fit$pivot[seq_len(fit$rank)])
-  test = match(cols[cols > ncol(Z)], cols)
-  pvalue = 1
-  if(length(test) > 0 && sum(keep) > length(cols)){
-    M = M[, cols, drop = FALSE]
-    fit = qr(M)
-    b = qr.coef(fit, y[keep])
-    r = qr.resid(fit, y[keep])
-    h = rowSums(qr.Q(fit)^2)
-    bread = chol2inv(qr.R(fit))
-    V = if(is.null(clusters)) bread %*% crossprod(M * ifelse(1 - h > 1e-8, r/pmax(1 - h, 1e-8), 0)) %*% bread else
-      cluster_vcov(M, r, clusters[keep], bread)
-    pvalue = curvature_wald_pvalue(b, V, test, clusters[keep])
-  }
-
-  # The bias-aware fallback uses its own significance level, independent of
-  # the cubic Wald and goodness-of-fit comparisons above.
-  diff.curvatures = if(pvalue > signif.curvature) cubic.differs else
-    bias_aware_pretest(y, xc, num.bucket = num.bucket, clusters = clusters)
-  list(diff.curvatures = diff.curvatures, separate.cubics = diff.curvatures || cubic.differs)
+  if(!is.finite(V[6, 6]) || V[6, 6] <= 0)
+    stop("Insufficient variation for the curvature F-test; set diff.curvatures explicitly.", call. = FALSE)
+  df = if(is.null(clusters)) length(y) - ncol(X) else length(unique(clusters)) - 1
+  pvalue = stats::pf(b[6]^2/V[6, 6], 1, df, lower.tail = FALSE)
+  different = isTRUE(pvalue <= signif.curvature)
+  list(diff.curvatures = different, separate.cubics = different)
 }
 
 # Bias-aware test that the second derivatives on the two sides of the threshold are equal. The weights
@@ -704,10 +668,11 @@ plot.plrd = function(x,
   xx_left = xx_right = yy_left = yy_right = numeric(0)
   if (type != "weights") {
     # Only fit the outcome spline when its curves will be drawn.
+    in.window = abs(x$X - threshold) <= x$max.window
     fit = fit_constrained_spline(
-      y = x$Y - x$tau.hat * ge.threshold,
-      x = x$X - threshold,
-      w = ge.threshold,
+      y = (x$Y - x$tau.hat * ge.threshold)[in.window],
+      x = (x$X - threshold)[in.window],
+      w = ge.threshold[in.window],
       spline.df = spline.df,
       B = x$Lipschitz.constant,
       diff.curvatures = x$diff.curvatures

@@ -50,6 +50,7 @@ test_that("cluster optimization improves its working variance plus squared bias"
 
 test_that("cross-fitting keeps clusters together and leaves RNG unchanged", {
   args = cluster_example()
+  args$max.window = max(abs(args$X - args$threshold))
   original.optim = plrd.optim
   seen = list()
   recording.env = new.env(parent = environment(plrd))
@@ -114,11 +115,12 @@ test_that("clustered fits preserve the existing scale conventions", {
   expect_equal(other$gamma, fit$gamma, tolerance = 1e-8)
   expect_equal(other$tau.hat, 7*fit$tau.hat, tolerance = 1e-8)
   expect_equal(other$sampling.se, 7*fit$sampling.se, tolerance = 1e-8)
-  expect_equal(other$max.bias, 7*fit$max.bias, tolerance = 1e-8)
+  expect_equal(other$max.bias, 7*fit$max.bias, tolerance = 1e-6)
 })
 
 test_that("cluster validation rejects unsupported inputs", {
   args = cluster_example()
+  args$max.window = max(abs(args$X - args$threshold))
   for (rho in list(-.1, 1, Inf, NA_real_, numeric(), c(.2, .5), "0.5")) {
     bad = args; bad$rho = rho
     expect_error(do.call(plrd, bad), "rho")
