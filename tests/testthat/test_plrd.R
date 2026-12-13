@@ -47,8 +47,10 @@ test_that("plrd works as expected under translation and scaling", {
   expect_equal(out$tau.hat, -1 * out.flipped.Y$tau.hat)
   expect_equal(out$tau.hat, out.flipped.both$tau.hat, tolerance = 1e-6)
   expect_equal(out$tau.hat, out.translated.Y$tau.hat, tolerance = 1e-6)
-  expect_equal(out$tau.hat, out.translated.X$tau.hat, tolerance = 1e-7)
-  expect_equal(out$tau.hat, out.scaled.Y$tau.hat/10)
+  # Independently reconstructed pilot windows can differ at floating-point
+  # precision; compare optimized estimates at the optimizer's numerical scale.
+  expect_equal(out$tau.hat, out.translated.X$tau.hat, tolerance = 1e-6)
+  expect_equal(out$tau.hat, out.scaled.Y$tau.hat/10, tolerance = 1e-6)
   expect_equal(out$tau.hat, out.scaled.X$tau.hat, tolerance = 1e-6)
   expect_equal(out.scaled.Y$Lipschitz.constant, 10 * out$Lipschitz.constant)
   expect_equal(out.scaled.X$Lipschitz.constant, out$Lipschitz.constant / 10^3)
@@ -251,10 +253,12 @@ test_that("a user-supplied Lipschitz constant and noise variance follow the unit
   fit <- plrd(Y, X, threshold, Lipschitz.constant = 2, sigma.sq = 0.25)
   expect_equal(fit$Lipschitz.constant, 2)
   fit.Y <- plrd(10 * Y, X, threshold, Lipschitz.constant = 2 * 10, sigma.sq = 0.25 * 10^2)
-  expect_equal(fit.Y$gamma, fit$gamma)
-  expect_equal(fit.Y$tau.hat, 10 * fit$tau.hat)
+  # The public pilot is checked more tightly in test-mserd-window.R; small
+  # numerical changes to its width can be amplified by the weight optimizer.
+  expect_equal(fit.Y$gamma, fit$gamma, tolerance = 1e-7)
+  expect_equal(fit.Y$tau.hat, 10 * fit$tau.hat, tolerance = 1e-6)
   expect_equal(fit.Y$max.bias, 10 * fit$max.bias, tolerance = 1e-6)
-  expect_equal(fit.Y$sampling.se, 10 * fit$sampling.se)
+  expect_equal(fit.Y$sampling.se, 10 * fit$sampling.se, tolerance = 1e-6)
   fit.X <- plrd(Y, 10 * X, 10 * threshold, Lipschitz.constant = 2 / 10^3, sigma.sq = 0.25)
   expect_equal(fit.X$gamma, fit$gamma)
   expect_equal(fit.X$tau.hat, fit$tau.hat, tolerance = 1e-6)

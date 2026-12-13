@@ -112,9 +112,11 @@ test_that("clustered fits preserve the existing scale conventions", {
   scaled$Lipschitz.constant = 7/27*args$Lipschitz.constant
   scaled$sigma.sq = 49*args$sigma.sq
   other = do.call(plrd, scaled)
-  expect_equal(other$gamma, fit$gamma, tolerance = 1e-8)
-  expect_equal(other$tau.hat, 7*fit$tau.hat, tolerance = 1e-8)
-  expect_equal(other$sampling.se, 7*fit$sampling.se, tolerance = 1e-8)
+  # Bandwidth/API tests use tighter tolerances; these comparisons also include
+  # the optimizer's response to roundoff in independently selected windows.
+  expect_equal(other$gamma, fit$gamma, tolerance = 1e-7)
+  expect_equal(other$tau.hat, 7*fit$tau.hat, tolerance = 1e-6)
+  expect_equal(other$sampling.se, 7*fit$sampling.se, tolerance = 1e-6)
   expect_equal(other$max.bias, 7*fit$max.bias, tolerance = 1e-6)
 })
 

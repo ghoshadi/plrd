@@ -37,7 +37,10 @@ plrd(
 indicators must match \code{X >= threshold} or execution halts. Default is NULL.}
 
 \item{max.window}{Maximum distance from the cutoff used for calibration and estimation.
-Default is the MSERD cubic-pilot bandwidth d_bw_d from rdrobust.}
+Default reconstructs the MSERD cubic-pilot bandwidth d_bw_d using rdrobust's
+public API. Its preliminary pilot is enlarged, if needed, to include five
+distinct running-variable values per side for the public quartic fit.
+If fewer than five are available on either side, supply max.window explicitly.}
 
 \item{Lipschitz.constant}{A Lipschitz bound for the second derivative of mu_w(x) = E(Y(w) | X = x).}
 
