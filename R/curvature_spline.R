@@ -1,6 +1,6 @@
 # Spline curvature selector from PR41, commit 148420a0dfa509075df0a7b9461f0226bb409eef.
 # https://github.com/ghoshadi/plrd/pull/41 ; only the curvature selector is used.
-pretest_for_diff_curv_spline <- function(y, xc, signif.curvature, num.bucket, clusters = NULL){
+pretest_for_diff_curv_spline <- function(y, xc, signif.curvature, num.bucket, seed, clusters = NULL){
   fit_curvature_spline <- function(y, xc, spline.df) {
     boundary = range(xc)
     knots = stats::quantile(xc, seq_len(spline.df - 1L)/spline.df, names = FALSE)
@@ -24,7 +24,7 @@ pretest_for_diff_curv_spline <- function(y, xc, signif.curvature, num.bucket, cl
   if(n.groups < 5L)
     stop("Five-fold curvature selection needs at least five independent observations or clusters; ",
          "set diff.curvatures explicitly.", call. = FALSE)
-  folds = withr::with_seed(42, sample(rep(1:5, length.out = n.groups)))[groups]
+  folds = withr::with_seed(seed, sample(rep(1:5, length.out = n.groups)))[groups]
 
   spline.df = 4:7
   cv.error = rep(Inf, length(spline.df))

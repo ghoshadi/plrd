@@ -21,8 +21,8 @@
 #' If NULL, different curvatures are selected when either the full-sample spline
 #' test or the cubic test within max.window rejects. Both test the quadratic
 #' treatment interaction, allowing unrestricted treatment intercept and slope.
-#' The natural spline uses five-fold cross-validation over degrees of freedom 4:7
-#' with seed 42. Tests use HC3, or the existing cluster sandwich and cluster
+#' The natural spline uses five-fold cross-validation over degrees of freedom 4:7.
+#' Tests use HC3, or the existing cluster sandwich and cluster
 #' degrees of freedom when clusters are supplied.
 #' The spline decision can change when the running variable is reflected.
 #' When TRUE, the Lipschitz bound is the larger of separate left/right cubic bounds.
@@ -34,7 +34,7 @@
 #'                   in order to reduce the number of optimization parameters, and potentially
 #'                   improving computational performance.
 #' @param spline.df Number of degrees of freedom (per running variable) used for spline computation. Default (NULL) is 40.
-#' @param seed Random seed for the sample splits. Applied through `withr::with_seed()` so that the user's random number state is left unchanged.
+#' @param seed Random seed for cross-validation and sample splitting. Applied through `withr::with_seed()` so that the user's random number state is left unchanged.
 #' @param use.homoskedastic.variance Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroskedastic standard errors).
 #' @param verbose Whether the optimizer should print progress information.
 #' @param clusters Optional vector of cluster labels, aligned with Y and X. With
@@ -146,7 +146,7 @@ plrd <- function (Y, X, threshold, W = NULL,
   separate.cubics = isTRUE(diff.curvatures)
   if(is.null(diff.curvatures)){
       spline = tryCatch(pretest_for_diff_curv_spline(Y.orig, X.orig - threshold,
-                          signif.curvature, num.bucket, clusters.orig)$diff.curvatures,
+                          signif.curvature, num.bucket, seed, clusters.orig)$diff.curvatures,
                         error = function(e) NA)
       cubic = tryCatch(pretest_for_diff_curv(Y, Xc, signif.curvature, num.bucket,
                          clusters)$diff.curvatures, error = function(e) NA)

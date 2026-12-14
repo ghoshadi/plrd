@@ -53,8 +53,8 @@ If fewer than five are available on either side, supply max.window explicitly.}
 If NULL, different curvatures are selected when either the full-sample spline
 test or the cubic test within max.window rejects. Both test the quadratic
 treatment interaction, allowing unrestricted treatment intercept and slope.
-The natural spline uses five-fold cross-validation over degrees of freedom 4:7
-with seed 42. Tests use HC3, or the existing cluster sandwich and cluster
+The natural spline uses five-fold cross-validation over degrees of freedom 4:7.
+Tests use HC3, or the existing cluster sandwich and cluster
 degrees of freedom when clusters are supplied.
 The spline decision can change when the running variable is reflected.
 When TRUE, the Lipschitz bound is the larger of separate left/right cubic bounds.}
@@ -72,7 +72,7 @@ improving computational performance.}
 
 \item{spline.df}{Number of degrees of freedom (per running variable) used for spline computation. Default (NULL) is 40.}
 
-\item{seed}{Random seed for the sample splits. Applied through \code{withr::with_seed()} so that the user's random number state is left unchanged.}
+\item{seed}{Random seed for cross-validation and sample splitting. Applied through \code{withr::with_seed()} so that the user's random number state is left unchanged.}
 
 \item{use.homoskedastic.variance}{Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroskedastic standard errors).}
 
