@@ -37,11 +37,14 @@ plrd(
 indicators must match \code{X >= threshold} or execution halts. Default is NULL.}
 
 \item{max.window}{Maximum distance from the cutoff used for cubic calibration.
-Weight optimization uses the full sample.
+Weight optimization uses the full sample with bin width 2 * max.window / num.bucket
+unless bin.width is supplied. The grid is anchored at the cutoff.
 Default reconstructs the MSERD cubic-pilot bandwidth d_bw_d using rdrobust's
 public API. Its preliminary pilot is enlarged, if needed, to include five
 distinct running-variable values per side for the public quartic fit.
-If fewer than five are available on either side, supply max.window explicitly.}
+If fewer than five are available on either side, supply max.window explicitly.
+When curvature and the Lipschitz constant are supplied, the cubic pilot is
+skipped and max.window defaults to the maximum distance from the cutoff.}
 
 \item{Lipschitz.constant}{A Lipschitz bound for the second derivative of mu_w(x) = E(Y(w) | X = x).}
 
@@ -54,17 +57,21 @@ If NULL, different curvatures are selected when either the full-sample spline
 test or the cubic test within max.window rejects. Both test the quadratic
 treatment interaction, allowing unrestricted treatment intercept and slope.
 The natural spline uses five-fold cross-validation over degrees of freedom 4:7.
+Each full-sample and cross-validation training fit requires an interior spline
+knot strictly on each side of the cutoff.
 Tests use HC3, or the existing cluster sandwich and cluster
 degrees of freedom when clusters are supplied.
-The spline decision can change when the running variable is reflected.
+Even with this support, reflecting the running variable can materially change
+the selected curvature model, estimate, and confidence interval.
 When TRUE, the Lipschitz bound is the larger of separate left/right cubic bounds.}
 
 \item{signif.curvature}{Significance level of each curvature F-test, without
 an additional multiplicity adjustment. Default is 0.01.}
 
-\item{bin.width}{Bin width for discrete approximation.}
+\item{bin.width}{Bin width for discrete approximation. Defaults to 2 * max.window / num.bucket.}
 
-\item{num.bucket}{Number of bins for discrete approximation. Can only be used if bin.width = NULL.}
+\item{num.bucket}{Target number of bins across the cubic calibration window.
+The full sample may require additional bins. Ignored when bin.width is supplied.}
 
 \item{use.spline}{Whether non-parametric components should be modeled as cubic splines
 in order to reduce the number of optimization parameters, and potentially

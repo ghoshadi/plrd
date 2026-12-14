@@ -23,8 +23,8 @@ test_that("plrd retains its numerical regression example", {
   W = as.numeric(X >= threshold)
   Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
   out = plrd(Y, X, threshold)
-  expect_equal(out$tau.hat, 6.06892449924, tolerance = 1e-7)
-  expect_equal(out$sampling.se, 0.0615299574375)
+  expect_equal(out$tau.hat, 6.06943262890859, tolerance = 1e-7)
+  expect_equal(out$sampling.se, 0.0616838911260023)
 })
 
 test_that("plrd works as expected under translation and scaling", {
@@ -97,7 +97,7 @@ test_that("max.window limits calibration while weights use the full sample", {
   Y = (1 + 0.1*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n.init, sd = .5)
   out <- plrd(Y, X, threshold, max.window = 1, diff.curvatures = FALSE)
 
-  n = 10*n.init
+  n = 2*n.init
   X.new = c(runif((n-n.init)/2, -10, -1), runif((n-n.init)/2, 1, 10))
   W.new = as.numeric(X.new >= threshold)
   Y.new = (1 + 0.1*W.new)*(1 + X.new^2) + 1 / (1 + exp(X.new)) + rnorm(n-n.init, sd = .5)
@@ -107,6 +107,37 @@ test_that("max.window limits calibration while weights use the full sample", {
   expect_equal(out$Lipschitz.constant, out.new$Lipschitz.constant)
   expect_true(any(out.new$gamma[abs(X) > 1] != 0))
   expect_equal(out.new$tau.hat, sum(out.new$gamma * Y))
+})
+
+test_that("distant observations preserve optimization resolution near the cutoff", {
+  set.seed(103)
+  x = runif(1000, -1, 1)
+  y = 2 * (x >= 0) + x
+  fit = plrd(c(y, 1002), c(x, 1000), 0, max.window = 1,
+             diff.curvatures = FALSE, Lipschitz.constant = 1, sigma.sq = 1)
+  # The distant observation lies on the same piecewise-linear regression.
+  # A full-range grid previously estimated 2.42 with an interval excluding 2.
+  expect_equal(fit$tau.hat, 2, tolerance = .01)
+  expect_lt(fit$ci.lower, 2)
+  expect_gt(fit$ci.upper, 2)
+  centers = c(fit$gamma.fun.0$xx, fit$gamma.fun.1$xx)
+  expect_equal(centers/.005, round(centers/.005), tolerance = 1e-8)
+})
+
+test_that("supplied curvature and bounds skip unused selectors and cubic fits", {
+  probe = plrd
+  probe.env = new.env(parent = environment(probe))
+  unused = function(...) stop("Unused automatic calibration was called.")
+  for(name in c("rdrobust_d_bw", "pretest_for_diff_curv", "pretest_for_diff_curv_spline",
+                "get.Lipschitz.constant")) probe.env[[name]] = unused
+  environment(probe) = probe.env
+  x = rep(c(-3, -2, -1, 1, 2, 3), each = 40)
+  y = x + (x >= 0) + sin(seq_along(x))
+  for(variance in list(NULL, 1)) {
+    fit = probe(y, x, 0, Lipschitz.constant = 1, sigma.sq = variance, diff.curvatures = FALSE)
+    expect_true(is.finite(fit$tau.hat))
+    expect_equal(fit$max.window, 3)
+  }
 })
 
 
@@ -121,7 +152,8 @@ test_that("scaling invariance with discrete running variable and nonzero thresho
   expect_warning(out <- plrd(Y, X, threshold), "Mass points detected", fixed = TRUE)
   # Take care of units exactly at threshold, should be not treated when reversed
   X.rev = X
-  X.rev[X.rev == threshold] = threshold + 1e-6
+  # Reverse cutoff labels without breaking rdrobust's NN distance ties.
+  X.rev[X.rev == threshold] = threshold + 1e-12
   X.rev = -X.rev
   expect_warning(out.flipped <- plrd(Y, X.rev, -threshold,
                                    diff.curvatures = out$diff.curvatures), "Mass points detected", fixed = TRUE)

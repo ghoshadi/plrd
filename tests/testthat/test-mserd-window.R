@@ -5,9 +5,11 @@ test_that("the default window matches the rdrobust 4.1.3 cubic pilot", {
   rng = .Random.seed
   # Reference values from unmodified rdrobust 4.1.3, p = 1, q = 2, MSERD.
   d = rdrobust_d_bw(y, x, 0)
-  expect_equal(d, .66509936326065111, tolerance = 1e-12)
+  # Quartic fits vary slightly across R/BLAS platforms; retain a tight
+  # characterization without requiring agreement at floating-point noise.
+  expect_equal(d, .66509936326065111, tolerance = 1e-9)
   expect_equal(rdrobust_d_bw(y, x, 0, rep(1:100, each = 5)),
-               .66013271391244033, tolerance = 1e-12)
+               .66013271391244033, tolerance = 1e-9)
   expect_equal(rdrobust_d_bw(3*y, 7 + 2*x, 7), 2*d, tolerance = 1e-10)
   expect_identical(.Random.seed, rng)
   expect_warning(discrete <- rdrobust_d_bw(y, round(x, 1), 0), "Mass points")

@@ -1,10 +1,11 @@
 # Spline curvature selector from PR41, commit 148420a0dfa509075df0a7b9461f0226bb409eef.
 # https://github.com/ghoshadi/plrd/pull/41 ; only the curvature selector is used.
-pretest_for_diff_curv_spline <- function(y, xc, signif.curvature, num.bucket, seed, clusters = NULL){
+pretest_for_diff_curv_spline <- function(y, xc, signif.curvature, seed, clusters = NULL){
   fit_curvature_spline <- function(y, xc, spline.df) {
     boundary = range(xc)
     knots = stats::quantile(xc, seq_len(spline.df - 1L)/spline.df, names = FALSE)
-    if(anyDuplicated(knots) || any(knots <= boundary[1] | knots >= boundary[2]))
+    if(anyDuplicated(knots) || any(knots <= boundary[1] | knots >= boundary[2]) ||
+       !any(knots < 0) || !any(knots > 0))
       return(NULL)
     data = data.frame(y = y, xc = xc, w = as.numeric(xc >= 0))
     fit = stats::lm(y ~ splines::ns(xc, knots = knots, Boundary.knots = boundary) +
@@ -14,7 +15,8 @@ pretest_for_diff_curv_spline <- function(y, xc, signif.curvature, num.bucket, se
     fit
   }
 
-  unavailable = paste("Automatic curvature selection needs enough support for five-fold spline fits;",
+  unavailable = paste("Automatic curvature selection needs enough support for five-fold spline fits",
+                      "with an interior knot on each side of the cutoff;",
                       "set diff.curvatures explicitly.")
   scale = max(abs(xc))
   if(!is.finite(scale) || scale == 0) stop(unavailable, call. = FALSE)
@@ -74,7 +76,7 @@ pretest_for_diff_curv_spline <- function(y, xc, signif.curvature, num.bucket, se
   statistic = unname(stats::coef(fit)[quadratic]^2/variance)
   p.value = stats::pf(statistic, 1, df2, lower.tail = FALSE)
   diff.curvatures = p.value <= signif.curvature
-  list(diff.curvatures = diff.curvatures, separate.cubics = diff.curvatures, p.value = p.value,
+  list(diff.curvatures = diff.curvatures, p.value = p.value,
        spline.df = spline.df[best], cv.error = stats::setNames(cv.error, spline.df),
        statistic = statistic, df1 = 1L, df2 = df2)
 }
