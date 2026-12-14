@@ -36,7 +36,8 @@ plrd(
 \item{W}{The treatment indicator. Only sharp RD is supported for now, so supplied
 indicators must match \code{X >= threshold} or execution halts. Default is NULL.}
 
-\item{max.window}{Maximum distance from the cutoff used for calibration and estimation.
+\item{max.window}{Maximum distance from the cutoff used for cubic calibration.
+Weight optimization uses the full sample.
 Default reconstructs the MSERD cubic-pilot bandwidth d_bw_d using rdrobust's
 public API. Its preliminary pilot is enlarged, if needed, to include five
 distinct running-variable values per side for the public quartic fit.
@@ -49,12 +50,17 @@ If fewer than five are available on either side, supply max.window explicitly.}
 \item{alpha}{Coverage probability of confidence intervals.}
 
 \item{diff.curvatures}{Set true if user believes the curvatures are different before and after the threshold c.
-If NULL, an HC3 F-test checks the quadratic treatment interaction in a
-common cubic with unrestricted treatment intercept and slope. With clusters,
-the test uses the existing cluster sandwich and cluster degrees of freedom.
+If NULL, different curvatures are selected when either the full-sample spline
+test or the cubic test within max.window rejects. Both test the quadratic
+treatment interaction, allowing unrestricted treatment intercept and slope.
+The natural spline uses five-fold cross-validation over degrees of freedom 4:7
+with seed 42. Tests use HC3, or the existing cluster sandwich and cluster
+degrees of freedom when clusters are supplied.
+The spline decision can change when the running variable is reflected.
 When TRUE, the Lipschitz bound is the larger of separate left/right cubic bounds.}
 
-\item{signif.curvature}{Significance level of the curvature F-test. Default is 0.01.}
+\item{signif.curvature}{Significance level of each curvature F-test, without
+an additional multiplicity adjustment. Default is 0.01.}
 
 \item{bin.width}{Bin width for discrete approximation.}
 

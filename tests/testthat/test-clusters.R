@@ -86,17 +86,14 @@ test_that("the clustered SE equals the full block sandwich", {
   expect_equal(fit$tau.hat, sum(fit$gamma * args$Y))
 })
 
-test_that("cluster labels and window filtering preserve alignment", {
+test_that("cluster labels and full-sample weights preserve alignment", {
   args = cluster_example()
   args$max.window = .65
   windowed = do.call(plrd, args)
   inside = abs(args$X) <= args$max.window
-  smaller = args
-  for (name in c("Y", "X", "clusters")) smaller[[name]] = smaller[[name]][inside]
-  trimmed = do.call(plrd, smaller)
-  expect_equal(windowed$gamma[inside], trimmed$gamma)
-  expect_true(all(windowed$gamma[!inside] == 0))
-  expect_equal(windowed$sampling.se, trimmed$sampling.se)
+  expect_length(windowed$gamma, length(args$Y))
+  expect_true(any(windowed$gamma[!inside] != 0))
+  expect_equal(windowed$tau.hat, sum(windowed$gamma * args$Y))
   args$clusters = factor(paste0("group-", args$clusters), levels = paste0("group-", 80:1))
   relabeled = do.call(plrd, args)
   expect_equal(relabeled$gamma, windowed$gamma)

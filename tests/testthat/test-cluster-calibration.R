@@ -129,7 +129,7 @@ test_that("clustered PLRD supports fully automatic calibration reproducibly", {
   }
   # Six observations cannot identify the seven-column cubic model.
   args$max.window = sort(abs(args$X))[6L]; args$diff.curvatures = NULL
-  expect_error(do.call(plrd, args), "support for the curvature F-test", fixed = TRUE)
+  expect_error(do.call(plrd, args), "Curvature selection unavailable", fixed = TRUE)
 })
 
 

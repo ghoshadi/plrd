@@ -6,7 +6,8 @@
 #' @param Y The outcomes.
 #' @param X The running variable.
 #' @param threshold Sharp Regression Discontinuity threshold "c" at which CATE is to be estimated.
-#' @param max.window Maximum distance from the cutoff used for calibration and estimation.
+#' @param max.window Maximum distance from the cutoff used for cubic calibration.
+#' Weight optimization uses the full sample.
 #' Default reconstructs the MSERD cubic-pilot bandwidth d_bw_d using rdrobust's
 #' public API. Its preliminary pilot is enlarged, if needed, to include five
 #' distinct running-variable values per side for the public quartic fit.
@@ -17,11 +18,16 @@
 #' @param sigma.sq An estimate of the homoskedastic variance of Y conditional on X.
 #' @param alpha Coverage probability of confidence intervals.
 #' @param diff.curvatures Set true if user believes the curvatures are different before and after the threshold c.
-#' If NULL, an HC3 F-test checks the quadratic treatment interaction in a
-#' common cubic with unrestricted treatment intercept and slope. With clusters,
-#' the test uses the existing cluster sandwich and cluster degrees of freedom.
+#' If NULL, different curvatures are selected when either the full-sample spline
+#' test or the cubic test within max.window rejects. Both test the quadratic
+#' treatment interaction, allowing unrestricted treatment intercept and slope.
+#' The natural spline uses five-fold cross-validation over degrees of freedom 4:7
+#' with seed 42. Tests use HC3, or the existing cluster sandwich and cluster
+#' degrees of freedom when clusters are supplied.
+#' The spline decision can change when the running variable is reflected.
 #' When TRUE, the Lipschitz bound is the larger of separate left/right cubic bounds.
-#' @param signif.curvature Significance level of the curvature F-test. Default is 0.01.
+#' @param signif.curvature Significance level of each curvature F-test, without
+#' an additional multiplicity adjustment. Default is 0.01.
 #' @param bin.width Bin width for discrete approximation.
 #' @param num.bucket Number of bins for discrete approximation. Can only be used if bin.width = NULL.
 #' @param use.spline Whether non-parametric components should be modeled as cubic splines
@@ -139,8 +145,15 @@ plrd <- function (Y, X, threshold, W = NULL,
   df = data.frame(Y = Y, Xc = Xc, W = W)
   separate.cubics = isTRUE(diff.curvatures)
   if(is.null(diff.curvatures)){
-      pretest = pretest_for_diff_curv(Y, Xc, signif.curvature, num.bucket, clusters)
-      diff.curvatures = pretest$diff.curvatures; separate.cubics = pretest$separate.cubics
+      spline = tryCatch(pretest_for_diff_curv_spline(Y.orig, X.orig - threshold,
+                          signif.curvature, num.bucket, clusters.orig)$diff.curvatures,
+                        error = function(e) NA)
+      cubic = tryCatch(pretest_for_diff_curv(Y, Xc, signif.curvature, num.bucket,
+                         clusters)$diff.curvatures, error = function(e) NA)
+      diff.curvatures = spline | cubic
+      if(is.na(diff.curvatures))
+        stop("Curvature selection unavailable; set diff.curvatures explicitly.", call. = FALSE)
+      separate.cubics = diff.curvatures
   }
 
   scale.Y = diff(range(df$Y)); Y.scaled = df$Y/scale.Y
@@ -214,10 +227,29 @@ plrd <- function (Y, X, threshold, W = NULL,
 
   if(is.null(spline.df)) spline.df = 40
 
+  # Keep pilot calibration and its accepted split; add outside observations only
+  # for optimization. Existing clusters retain their pilot-fold assignment.
+  optimization.scale = max.window
+  if(length(eff.indices) < length(Y.orig)){
+    full.ids = if(is.null(clusters.orig)) seq_along(Y.orig) else match(clusters.orig, unique(clusters.orig))
+    full.folds = folds[match(full.ids, full.ids[eff.indices])]
+    outside = which(is.na(full.folds))
+    new.ids = unique(full.ids[outside])
+    new.folds = withr::with_seed(seed, sample(rep(1:2, length.out = length(new.ids))))
+    full.folds[outside] = new.folds[match(full.ids[outside], new.ids)]
+    X = X.orig; Y = Y.orig; W = as.integer(X >= threshold); clusters = clusters.orig
+    n = length(Y); eff.indices = seq_len(n)
+    folds = full.folds; fold1.idx = which(folds != 1); fold2.idx = which(folds == 1)
+    optimization.scale = max(max.window, max(abs(X - threshold)))
+    Y.scaled = Y / scale.Y
+    X.scaled = matrix(threshold + (X - threshold) / optimization.scale, ncol = 1)
+    if(!is.null(bin.width)) bin.width = bin.width * max.window / optimization.scale
+  }
+
   out_train = plrd.optim(Y = Y.scaled[fold1.idx],
                          X = X.scaled[fold1.idx],
                          threshold = threshold,
-                         Lipschitz.constant = B.fold1,
+                         Lipschitz.constant = B.fold1 * (optimization.scale / max.window)^3,
                          sigma.sq = sigma.sq.fold1,
                          diff.curvatures = diff.curvatures,
                          alpha = alpha,
@@ -231,7 +263,7 @@ plrd <- function (Y, X, threshold, W = NULL,
   out_test = plrd.optim(Y = Y.scaled[fold2.idx],
                         X = X.scaled[fold2.idx],
                         threshold = threshold,
-                        Lipschitz.constant = B.fold2,
+                        Lipschitz.constant = B.fold2 * (optimization.scale / max.window)^3,
                         sigma.sq = sigma.sq.fold2,
                         diff.curvatures = diff.curvatures,
                         alpha = alpha,
@@ -266,8 +298,8 @@ plrd <- function (Y, X, threshold, W = NULL,
   tau.plusminus = get.plusminus(max.bias, se.hat.tau, alpha)
   gamma.fun.0 = rbind(out_train$gamma.fun.0, out_test$gamma.fun.0)
   gamma.fun.1 = rbind(out_train$gamma.fun.1, out_test$gamma.fun.1)
-  gamma.fun.0[[1]] = (gamma.fun.0[[1]] - threshold)*max.window+threshold
-  gamma.fun.1[[1]] = (gamma.fun.1[[1]] - threshold)*max.window+threshold
+  gamma.fun.0[[1]] = (gamma.fun.0[[1]] - threshold)*optimization.scale+threshold
+  gamma.fun.1[[1]] = (gamma.fun.1[[1]] - threshold)*optimization.scale+threshold
 
   rel.bias <- max.bias / se.hat.tau
   z.obs    <- abs(tau.hat) / se.hat.tau

@@ -16,7 +16,7 @@ test_that("the default window matches the rdrobust 4.1.3 cubic pilot", {
   fit = plrd(y, x, 0)
   expect_equal(fit$max.window, d)
   expect_equal(plrd(y, x, 0, max.window = d), fit)
-  expect_true(all(fit$gamma[abs(x) > d] == 0))
+  expect_true(any(fit$gamma[abs(x) > d] != 0))
 })
 
 test_that("the public pilot expands sparse support and rejects an unidentified quartic", {

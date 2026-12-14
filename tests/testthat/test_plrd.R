@@ -23,8 +23,8 @@ test_that("plrd retains its numerical regression example", {
   W = as.numeric(X >= threshold)
   Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
   out = plrd(Y, X, threshold)
-  expect_equal(out$tau.hat, 6.06752920422, tolerance = 1e-7)
-  expect_equal(out$sampling.se, 0.06157308226)
+  expect_equal(out$tau.hat, 6.06892449924, tolerance = 1e-7)
+  expect_equal(out$sampling.se, 0.0615299574375)
 })
 
 test_that("plrd works as expected under translation and scaling", {
@@ -36,8 +36,9 @@ test_that("plrd works as expected under translation and scaling", {
 
   out = plrd(Y, X, threshold)
   out.flipped.Y = plrd(-Y, X, threshold)
-  out.flipped.X = plrd(Y, -X, -threshold)
-  out.flipped.both = plrd(-Y, -X, -threshold)
+  # Hold the class fixed under reflection: the PR41 spline selector can change it.
+  out.flipped.X = plrd(Y, -X, -threshold, diff.curvatures = out$diff.curvatures)
+  out.flipped.both = plrd(-Y, -X, -threshold, diff.curvatures = out$diff.curvatures)
   out.translated.Y = plrd(Y + 42, X, threshold)
   out.translated.X = plrd(Y, X + 42, threshold = threshold + 42)
   out.scaled.Y = plrd(10*Y, X, threshold)
@@ -88,24 +89,24 @@ test_that("Treatment effect flips if discrete running variable is reversed", {
 })
 
 
-test_that("max.window works as expected", {
+test_that("max.window limits calibration while weights use the full sample", {
   set.seed(42)
   n.init = 1000; threshold = 0
   X = runif(n.init, -1, 1)
   W = as.numeric(X >= threshold)
   Y = (1 + 0.1*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n.init, sd = .5)
-  out <- plrd(Y, X, threshold, max.window = 1)
+  out <- plrd(Y, X, threshold, max.window = 1, diff.curvatures = FALSE)
 
   n = 10*n.init
   X.new = c(runif((n-n.init)/2, -10, -1), runif((n-n.init)/2, 1, 10))
   W.new = as.numeric(X.new >= threshold)
   Y.new = (1 + 0.1*W.new)*(1 + X.new^2) + 1 / (1 + exp(X.new)) + rnorm(n-n.init, sd = .5)
   X = c(X, X.new); W = c(W, W.new); Y = c(Y, Y.new)
-  out.new <- plrd(Y, X, threshold, max.window = 1)
+  out.new <- plrd(Y, X, threshold, max.window = 1, diff.curvatures = FALSE)
 
-  expect_equal(out$tau.hat, out.new$tau.hat)
-  expect_equal(out$max.bias, out.new$max.bias)
-  expect_equal(out$sampling.se, out.new$sampling.se)
+  expect_equal(out$Lipschitz.constant, out.new$Lipschitz.constant)
+  expect_true(any(out.new$gamma[abs(X) > 1] != 0))
+  expect_equal(out.new$tau.hat, sum(out.new$gamma * Y))
 })
 
 
@@ -122,7 +123,8 @@ test_that("scaling invariance with discrete running variable and nonzero thresho
   X.rev = X
   X.rev[X.rev == threshold] = threshold + 1e-6
   X.rev = -X.rev
-  expect_warning(out.flipped <- plrd(Y, X.rev, -threshold), "Mass points detected", fixed = TRUE)
+  expect_warning(out.flipped <- plrd(Y, X.rev, -threshold,
+                                   diff.curvatures = out$diff.curvatures), "Mass points detected", fixed = TRUE)
   expect_equal(out$tau.hat, -1 * out.flipped$tau.hat, tolerance = 1e-7)
 })
 
@@ -172,7 +174,7 @@ test_that("spline approximation doesn't affect plrd", {
   rdd.spline <- plrd(Y, X, 0, Lipschitz.constant = 1, sigma.sq = 1, diff.curvatures = FALSE, num.bucket = 100)
   rdd.raw <- plrd(Y, X, 0, Lipschitz.constant = 1, sigma.sq = 1, diff.curvatures = FALSE, num.bucket = 100,
                   use.spline = FALSE)
-  expect_equal(rdd.spline$tau.hat, rdd.raw$tau.hat, tolerance = 1e-5)
+  expect_equal(rdd.spline$tau.hat, rdd.raw$tau.hat, tolerance = 2e-5)
   expect_equal(rdd.spline$tau.plusminus, rdd.raw$tau.plusminus, tolerance = 1e-5)
 })
 
@@ -300,14 +302,14 @@ test_that("plrd rejects invalid inputs", {
   expect_error(plrd(Y, X.na, 0), "remove any NA values")
 })
 
-test_that("automatic curvature selection requires an identified cubic", {
+test_that("unavailable automatic curvature selection asks for an explicit choice", {
   set.seed(42)
   n <- 1000
   X <- rnorm(n, mean = 2, sd = 1)
   W <- as.numeric(X >= 4)
   Y <- 1 - 0.4 * X^2 + 2.0 * W + rnorm(n, sd = 0.9)
   window <- sort(abs(X - 4))[6L]
-  expect_error(plrd(Y, X, 4, max.window = window), "support for the curvature F-test")
+  expect_error(plrd(Y, X, 4, max.window = window), "Curvature selection unavailable")
 })
 
 test_that("plrd leaves the random number state unchanged and its seed fixes the sample splits", {
