@@ -3,7 +3,7 @@ test_that("cutoff observations retain their running variables and stay inside sm
   X <- c(runif(900, -1, 1), rep(0, 100))
   Y <- 2 * (X >= 0) + X + rnorm(length(X))
   fit <- function(x, window, bound) {
-    plrd(Y, x, 0, max.window = window,
+    plrd(Y, x, 0, cubic.regr.window = window,
          Lipschitz.constant = bound, sigma.sq = 1,
          diff.curvatures = FALSE, num.bucket = 100)
   }

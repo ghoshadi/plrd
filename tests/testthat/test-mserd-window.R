@@ -16,8 +16,8 @@ test_that("the default window matches the rdrobust 4.1.3 cubic pilot", {
   expect_equal(discrete, 1.0000000149011612, tolerance = 1e-12)
 
   fit = plrd(y, x, 0)
-  expect_equal(fit$max.window, d)
-  expect_equal(plrd(y, x, 0, max.window = d), fit)
+  expect_equal(fit$cubic.regr.window, d)
+  expect_equal(plrd(y, x, 0, cubic.regr.window = d), fit)
   expect_true(any(fit$gamma[abs(x) > d] != 0))
 })
 
@@ -35,5 +35,5 @@ test_that("the public pilot expands sparse support and rejects an unidentified q
 
   sparse = rep(c(-.8, -.5, -.2, -.1, .1, .2, .5, .8), each = 4)
   expect_error(rdrobust_d_bw(sin(seq_along(sparse)), sparse, 0),
-               "five distinct.*max.window explicitly")
+               "five distinct.*cubic.regr.window explicitly")
 })

@@ -10,7 +10,7 @@ cluster_vcov <- function(X, r, clusters, bread = chol2inv(qr.R(qr(X)))) {
 cubic_coefficient <- function(fit, clusters = NULL) {
   if(!is.null(clusters) && fit$rank < length(stats::coef(fit)))
     stop("Insufficient running-variable support for a clustered cubic fit; ",
-         "change seed/max.window or supply Lipschitz.constant and diff.curvatures.", call. = FALSE)
+         "change seed/cubic.regr.window or supply Lipschitz.constant and diff.curvatures.", call. = FALSE)
   s = summary(fit)$coeff["I(xc^3)", 1:2]
   if(!is.null(clusters)) {
     X = stats::model.matrix(fit)
@@ -434,7 +434,7 @@ plot.plrd = function(x,
   xx_left = xx_right = yy_left = yy_right = numeric(0)
   if (type != "weights") {
     # Only fit the outcome spline when its curves will be drawn.
-    in.window = abs(x$X - threshold) <= x$max.window
+    in.window = abs(x$X - threshold) <= x$cubic.regr.window
     fit = fit_constrained_spline(
       y = (x$Y - x$tau.hat * ge.threshold)[in.window],
       x = (x$X - threshold)[in.window],

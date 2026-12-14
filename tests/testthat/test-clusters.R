@@ -50,7 +50,7 @@ test_that("cluster optimization improves its working variance plus squared bias"
 
 test_that("cross-fitting keeps clusters together and leaves RNG unchanged", {
   args = cluster_example()
-  args$max.window = max(abs(args$X - args$threshold))
+  args$cubic.regr.window = max(abs(args$X - args$threshold))
   original.optim = plrd.optim
   seen = list()
   recording.env = new.env(parent = environment(plrd))
@@ -88,9 +88,9 @@ test_that("the clustered SE equals the full block sandwich", {
 
 test_that("cluster labels and full-sample weights preserve alignment", {
   args = cluster_example()
-  args$max.window = .65
+  args$cubic.regr.window = .65
   windowed = do.call(plrd, args)
-  inside = abs(args$X) <= args$max.window
+  inside = abs(args$X) <= args$cubic.regr.window
   expect_length(windowed$gamma, length(args$Y))
   expect_true(any(windowed$gamma[!inside] != 0))
   expect_equal(windowed$tau.hat, sum(windowed$gamma * args$Y))
@@ -119,7 +119,7 @@ test_that("clustered fits preserve the existing scale conventions", {
 
 test_that("cluster validation rejects unsupported inputs", {
   args = cluster_example()
-  args$max.window = max(abs(args$X - args$threshold))
+  args$cubic.regr.window = max(abs(args$X - args$threshold))
   for (rho in list(-.1, 1, Inf, NA_real_, numeric(), c(.2, .5), "0.5")) {
     bad = args; bad$rho = rho
     expect_error(do.call(plrd, bad), "rho")

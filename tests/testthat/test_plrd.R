@@ -89,20 +89,20 @@ test_that("Treatment effect flips if discrete running variable is reversed", {
 })
 
 
-test_that("max.window limits calibration while weights use the full sample", {
+test_that("cubic.regr.window limits calibration while weights use the full sample", {
   set.seed(42)
   n.init = 1000; threshold = 0
   X = runif(n.init, -1, 1)
   W = as.numeric(X >= threshold)
   Y = (1 + 0.1*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n.init, sd = .5)
-  out <- plrd(Y, X, threshold, max.window = 1, diff.curvatures = FALSE)
+  out <- plrd(Y, X, threshold, cubic.regr.window = 1, diff.curvatures = FALSE)
 
   n = 2*n.init
   X.new = c(runif((n-n.init)/2, -10, -1), runif((n-n.init)/2, 1, 10))
   W.new = as.numeric(X.new >= threshold)
   Y.new = (1 + 0.1*W.new)*(1 + X.new^2) + 1 / (1 + exp(X.new)) + rnorm(n-n.init, sd = .5)
   X = c(X, X.new); W = c(W, W.new); Y = c(Y, Y.new)
-  out.new <- plrd(Y, X, threshold, max.window = 1, diff.curvatures = FALSE)
+  out.new <- plrd(Y, X, threshold, cubic.regr.window = 1, diff.curvatures = FALSE)
 
   expect_equal(out$Lipschitz.constant, out.new$Lipschitz.constant)
   expect_true(any(out.new$gamma[abs(X) > 1] != 0))
@@ -113,7 +113,7 @@ test_that("distant observations preserve optimization resolution near the cutoff
   set.seed(103)
   x = runif(1000, -1, 1)
   y = 2 * (x >= 0) + x
-  fit = plrd(c(y, 1002), c(x, 1000), 0, max.window = 1,
+  fit = plrd(c(y, 1002), c(x, 1000), 0, cubic.regr.window = 1,
              diff.curvatures = FALSE, Lipschitz.constant = 1, sigma.sq = 1)
   # The distant observation lies on the same piecewise-linear regression.
   # A full-range grid previously estimated 2.42 with an interval excluding 2.
@@ -136,7 +136,7 @@ test_that("supplied curvature and bounds skip unused selectors and cubic fits", 
   for(variance in list(NULL, 1)) {
     fit = probe(y, x, 0, Lipschitz.constant = 1, sigma.sq = variance, diff.curvatures = FALSE)
     expect_true(is.finite(fit$tau.hat))
-    expect_equal(fit$max.window, 3)
+    expect_equal(fit$cubic.regr.window, 3)
   }
 })
 
@@ -174,8 +174,8 @@ threshold <- 0
 W <- as.numeric(X >= threshold)
 Y <- 10 + X + rnorm(n) + W
 
-rdd.free <- plrd(Y, X, threshold, max.window = max(abs(X - threshold)), Lipschitz.constant = 1, sigma.sq = 1, diff.curvatures = FALSE)
-rdd.diff <- plrd(Y, X, threshold, max.window = max(abs(X - threshold)), Lipschitz.constant = 1, sigma.sq = 1, diff.curvatures = TRUE)
+rdd.free <- plrd(Y, X, threshold, cubic.regr.window = max(abs(X - threshold)), Lipschitz.constant = 1, sigma.sq = 1, diff.curvatures = FALSE)
+rdd.diff <- plrd(Y, X, threshold, cubic.regr.window = max(abs(X - threshold)), Lipschitz.constant = 1, sigma.sq = 1, diff.curvatures = TRUE)
 
 test_that("plrd gammas satisfy constraints", {
   # tolerance for the binning error
@@ -210,9 +210,9 @@ test_that("spline approximation doesn't affect plrd", {
   expect_equal(rdd.spline$tau.plusminus, rdd.raw$tau.plusminus, tolerance = 1e-5)
 })
 
-rdd <- plrd(Y, X, threshold, max.window = max(abs(X - threshold)))
-rdd.fixed <- plrd(Y, X, threshold, max.window = max(abs(X - threshold)), sigma.sq = 1)
-rdd.homosk <- plrd(Y, X, threshold, max.window = max(abs(X - threshold)), sigma.sq = 1, use.homoskedastic.variance = TRUE)
+rdd <- plrd(Y, X, threshold, cubic.regr.window = max(abs(X - threshold)))
+rdd.fixed <- plrd(Y, X, threshold, cubic.regr.window = max(abs(X - threshold)), sigma.sq = 1)
+rdd.homosk <- plrd(Y, X, threshold, cubic.regr.window = max(abs(X - threshold)), sigma.sq = 1, use.homoskedastic.variance = TRUE)
 
 test_that("plrd gets variance almost right", {
   expect_equal(rdd$tau.hat, rdd.fixed$tau.hat, tolerance = 0.01)
@@ -341,7 +341,7 @@ test_that("unavailable automatic curvature selection asks for an explicit choice
   W <- as.numeric(X >= 4)
   Y <- 1 - 0.4 * X^2 + 2.0 * W + rnorm(n, sd = 0.9)
   window <- sort(abs(X - 4))[6L]
-  expect_error(plrd(Y, X, 4, max.window = window), "Curvature selection unavailable")
+  expect_error(plrd(Y, X, 4, cubic.regr.window = window), "Curvature selection unavailable")
 })
 
 test_that("plrd leaves the random number state unchanged and its seed fixes the sample splits", {
