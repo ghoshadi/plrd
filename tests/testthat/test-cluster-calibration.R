@@ -143,21 +143,17 @@ test_that("curvature selection uses a one-coefficient robust F-test", {
   expect_error(pretest_for_diff_curv(rnorm(length(x)), x, .01), "Unit leverage")
 })
 
-test_that("spline curvature fits require interior knots on both sides in every fold", {
-  x = c(seq(-1, -.01, length.out = 12), seq(.01, 1, length.out = 108))
-  y = sin(3*x) + .05*cos(seq_along(x))
-  for(direction in c(-1, 1))
-    expect_error(pretest_for_diff_curv_spline(y, direction*x, .01, 4),
-                 "interior knot on each side", fixed = TRUE)
-
-  # Only df = 7 has knots on both sides in the full fit. Seed 1 loses that
-  # support in a training fold; seed 4 keeps it throughout cross-validation.
-  x = c(seq(-1, -.01, length.out = 20), seq(.01, 1, length.out = 100))
-  y = sin(3*x) + .05*cos(seq_along(x))
-  expect_error(pretest_for_diff_curv_spline(y, x, .01, 1),
-               "interior knot on each side", fixed = TRUE)
-  fit = pretest_for_diff_curv_spline(y, x, .01, 4)
-  expect_equal(fit$spline.df, 7L)
-  expect_true(all(is.infinite(fit$cv.error[c("4", "5", "6")])))
-  expect_true(is.finite(fit$cv.error[["7"]]))
+test_that("spline curvature fits support highly imbalanced designs", {
+  for(n.left in c(12, 20)) {
+    x = c(seq(-1, -.01, length.out = n.left),
+          seq(.01, 1, length.out = 120 - n.left))
+    y = sin(3*x) + .05*cos(seq_along(x))
+    for(direction in c(-1, 1)) {
+      for(seed in c(1, 4)) {
+        fit = pretest_for_diff_curv_spline(y, direction*x, .01, seed)
+        expect_true(is.finite(fit$p.value))
+        expect_true(all(is.finite(fit$cv.error)))
+      }
+    }
+  }
 })

@@ -4,8 +4,7 @@ pretest_for_diff_curv_spline <- function(y, xc, signif.curvature, seed, clusters
   fit_curvature_spline <- function(y, xc, spline.df) {
     boundary = range(xc)
     knots = stats::quantile(xc, seq_len(spline.df - 1L)/spline.df, names = FALSE)
-    if(anyDuplicated(knots) || any(knots <= boundary[1] | knots >= boundary[2]) ||
-       !any(knots < 0) || !any(knots > 0))
+    if(anyDuplicated(knots) || any(knots <= boundary[1] | knots >= boundary[2]))
       return(NULL)
     data = data.frame(y = y, xc = xc, w = as.numeric(xc >= 0))
     fit = stats::lm(y ~ splines::ns(xc, knots = knots, Boundary.knots = boundary) +
@@ -15,8 +14,7 @@ pretest_for_diff_curv_spline <- function(y, xc, signif.curvature, seed, clusters
     fit
   }
 
-  unavailable = paste("Automatic curvature selection needs enough support for five-fold spline fits",
-                      "with an interior knot on each side of the cutoff;",
+  unavailable = paste("Automatic curvature selection needs enough support for five-fold spline fits;",
                       "set diff.curvatures explicitly.")
   scale = max(abs(xc))
   if(!is.finite(scale) || scale == 0) stop(unavailable, call. = FALSE)

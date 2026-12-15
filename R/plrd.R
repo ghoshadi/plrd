@@ -25,12 +25,9 @@
 #' test or the cubic test within cubic.regr.window rejects. Both test the quadratic
 #' treatment interaction, allowing unrestricted treatment intercept and slope.
 #' The natural spline uses five-fold cross-validation over degrees of freedom 4:7.
-#' Each full-sample and cross-validation training fit requires an interior spline
-#' knot strictly on each side of the cutoff.
 #' Tests use HC3, or the existing cluster sandwich and cluster
 #' degrees of freedom when clusters are supplied.
-#' Even with this support, reflecting the running variable can materially change
-#' the selected curvature model, estimate, and confidence interval.
+#' The spline decision can change when the running variable is reflected.
 #' When TRUE, the Lipschitz bound is the larger of separate left/right cubic bounds.
 #' @param signif.curvature Significance level of each curvature F-test, without
 #' an additional multiplicity adjustment. Default is 0.01.
