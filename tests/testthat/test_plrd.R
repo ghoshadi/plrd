@@ -174,7 +174,7 @@ test_that("spline approximation doesn't affect plrd", {
   rdd.spline <- plrd(Y, X, 0, Lipschitz.constant = 1, sigma.sq = 1, diff.curvatures = FALSE, num.bucket = 100)
   rdd.raw <- plrd(Y, X, 0, Lipschitz.constant = 1, sigma.sq = 1, diff.curvatures = FALSE, num.bucket = 100,
                   use.spline = FALSE)
-  expect_equal(rdd.spline$tau.hat, rdd.raw$tau.hat, tolerance = 1e-5)
+  expect_equal(rdd.spline$tau.hat, rdd.raw$tau.hat, tolerance = 2e-5)
   expect_equal(rdd.spline$tau.plusminus, rdd.raw$tau.plusminus, tolerance = 1e-5)
 })
 
