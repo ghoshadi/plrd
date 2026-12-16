@@ -17,26 +17,20 @@ test_that("clustered pilot covariance matches the dense block sandwich", {
   expect_equal(unname(actual), unname(expected), tolerance = 1e-10)
   labels = factor(paste0("g", clusters), levels = paste0("g", 40:1))
   expect_equal(cluster_vcov(X, fit$residuals, labels), actual)
-  test = 2:3
-  statistic = drop(crossprod(fit$coefficients[test], solve(expected[test, test], fit$coefficients[test])))
-  pvalue = curvature_wald_pvalue(fit$coefficients, actual, test, clusters)
-  expect_equal(pvalue, stats::pchisq(statistic, 2, lower.tail = FALSE), tolerance = 1e-10)
-  D = diag(c(1, 1e-12, 1e-21))
-  expect_equal(curvature_wald_pvalue(drop(D %*% fit$coefficients), D %*% actual %*% D,
-                                    test, clusters), pvalue, tolerance = 1e-10)
   expect_error(cluster_vcov(X, fit$residuals, rep(1, length(x))), "at least two clusters")
 })
 
-test_that("common and separate cubic pilot bounds use clustered coefficient SEs", {
+test_that("common and separate cubic bounds use the appropriate coefficient SEs", {
   set.seed(731)
   xc = runif(320, -1, 1)
   w = xc >= 0
   clusters = rep(seq_len(80), each = 4)
-  y = xc^3 + rnorm(80)[clusters] + rnorm(length(xc))
+  y = ifelse(w, 3, -4)*xc^3 + rnorm(80)[clusters] + rnorm(length(xc))
   bound = function(fit, groups) {
     X = stats::model.matrix(fit)
     j = match("I(xc^3)", colnames(X))
-    se = sqrt(dense_cluster_vcov(X, stats::residuals(fit), groups)[j, j])
+    se = if(is.null(groups)) summary(fit)$coefficients[j, 2] else
+      sqrt(dense_cluster_vcov(X, stats::residuals(fit), groups)[j, j])
     b = stats::coef(fit)[j]
     6 * max(abs(b + stats::qnorm(.025)*se), abs(b - stats::qnorm(.025)*se))
   }
@@ -44,85 +38,25 @@ test_that("common and separate cubic pilot bounds use clustered coefficient SEs"
   common = stats::lm(y ~ w*xc + I(xc^2) + I(xc^3))
   left = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = !w)
   right = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = w)
-  expect_equal(get.Lipschitz.constant(y, xc, 0, FALSE, clusters = clusters),
-               max(eps, bound(common, clusters)), tolerance = 1e-9)
-  expect_equal(get.Lipschitz.constant(y, xc, 0, TRUE, clusters = clusters),
-               max(eps, bound(left, clusters[!w]), bound(right, clusters[w])), tolerance = 1e-9)
+  for(groups in list(NULL, clusters)) {
+    expect_equal(get.Lipschitz.constant(y, xc, 0, FALSE, clusters = groups),
+                 max(eps, bound(common, groups)), tolerance = 1e-9)
+    expect_equal(get.Lipschitz.constant(y, xc, 0, TRUE, clusters = groups),
+                 max(eps, bound(left, groups[!w]), bound(right, groups[w])), tolerance = 1e-9)
+  }
   sparse = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = xc %in% xc[1:3])
   expect_error(cubic_coefficient(sparse, clusters[1:3]), "support for a clustered cubic")
 })
 
-test_that("clustered curvature validation preserves the merged strata requirements", {
-  for(counts in list(rep(10, 8), c(rep(10, 8), 1), c(rep(10, 6), 9, 1, 8, 2))) {
-    x = rep(seq_along(counts)/length(counts), counts)
-    x = c(-x, x)
-    y = withr::with_seed(731, rnorm(length(x)))
-    groups = rep(seq_len(length(x)/2), each = 2)
-    expect_error(pretest_for_diff_curv(y, x, .001, 400, groups), NA)
-  }
-  x = c(-seq_len(80)/80, seq_len(80)/80)
-  y = withr::with_seed(731, rnorm(length(x)))
-  expect_error(pretest_for_diff_curv(y, x, .001, 400, rep(1:80, each = 2)), NA)
-  for(counts in list(rep(100, 3), rep(20, 7), rep(2, 8), rep(1, 14))) {
-    x = rep(seq_along(counts)/length(counts), counts)
-    x = c(-x, x)
-    expect_error(pretest_for_diff_curv(rep(0, length(x)), x, .001, 400, seq_along(x)),
-                 "at least 8 distinct strata", fixed = TRUE)
-  }
-  x = rep(c(-(1:8)/8, (0:7)/8), each = 10)
-  y = withr::with_seed(731, rnorm(length(x)))
-  groups = rep(seq_len(length(x)/2), each = 2)
-  expect_error(pretest_for_diff_curv(y, x, .001, 400, groups), NA)
-  x[x == 0] = -.01
-  expect_error(pretest_for_diff_curv(y, x, .001, 400, groups), "at least 8 distinct strata", fixed = TRUE)
-})
-
-test_that("unidentified clustered omnibus tests give an actionable error", {
+test_that("a curvature test with one cluster gives an actionable error", {
   x = rep(c(-(1:8)/8, (1:8)/8), each = 10)
   y = withr::with_seed(731, rnorm(length(x)))
-  expect_error(pretest_for_diff_curv(y, x, .001, 400, rep(1:4, length.out = length(x))),
-               "set diff.curvatures explicitly", fixed = TRUE)
-})
-
-test_that("the goodness-of-fit branch passes cluster labels to the bias-aware fallback", {
-  x = rep(c(-(1:8)/8, (1:8)/8), each = 10)
-  y = withr::with_seed(731, rnorm(length(x)))
-  groups = rep(seq_len(length(x)/2), each = 2)
-  calls = 0L; seen = NULL
-  probe.env = new.env(parent = environment(pretest_for_diff_curv))
-  probe.env$curvature_wald_pvalue = function(...) {
-    calls <<- calls + 1L
-    if(calls == 1L) 1 else 0
-  }
-  probe.env$bias_aware_pretest = function(y, xc, level, num.bucket, clusters) {
-    seen <<- clusters
-    FALSE
-  }
-  probe = pretest_for_diff_curv
-  environment(probe) = probe.env
-  expect_identical(probe(y, x, .001, 400, groups)$diff.curvatures, FALSE)
-  expect_identical(seen, groups)
-})
-
-test_that("the bias-aware fallback uses a signed clustered residual variance", {
-  x = rep(c(-(1:8)/8, (1:8)/8), each = 10)
-  groups = rep(seq_len(length(x)/2), each = 2)
-  y = withr::with_seed(731, rnorm(length(x)))
-  # Expose the calculation from a local copy for an independent dense comparison.
-  probe = bias_aware_pretest
-  body(probe) = as.call(c(as.list(body(probe)), list(quote(list(a = a, fit = quad.fit, se = se)))))
-  got = probe(y, x, .001, 400, groups)
-  nz = got$a != 0
-  residual = stats::residuals(got$fit)
-  block = outer(groups[nz], groups[nz], `==`) * tcrossprod(residual)
-  expected = drop(crossprod(got$a[nz], block %*% got$a[nz]))
-  expect_equal(got$se^2, expected, tolerance = 1e-10)
+  expect_error(pretest_for_diff_curv(y, x, .001, rep(1, length(x))),
+               "diff.curvatures explicitly", fixed = TRUE)
 })
 
 test_that("clustered PLRD supports fully automatic calibration reproducibly", {
   set.seed(613)
-  # The lower observation minimum can retain 100 GOF bins: use enough
-  # independent clusters to identify the joint Wald test as well.
   n.clusters = 160L
   groups = rep(seq_len(n.clusters), each = 8)
   x = runif(length(groups), -1, 1)
@@ -141,18 +75,18 @@ test_that("clustered PLRD supports fully automatic calibration reproducibly", {
   args$X = 3*x; args$Y = 7*y
   scaled = do.call(plrd, args)
   expect_equal(scaled$gamma, fit$gamma, tolerance = 1e-8)
-  expect_equal(scaled$sampling.se, 7*fit$sampling.se, tolerance = 1e-8)
+  expect_equal(scaled$sampling.se, 7*fit$sampling.se, tolerance = 1e-7)
   for(separate in c(FALSE, TRUE)) {
     args$diff.curvatures = separate
     expect_error(do.call(plrd, args), NA)
   }
-  # Thirty observations cannot supply eight three-observation bins per side.
-  args$max.window = sort(abs(args$X))[30L]; args$diff.curvatures = NULL
-  expect_error(do.call(plrd, args), "at least 8 distinct strata", fixed = TRUE)
+  # Six observations cannot identify the seven-column cubic model.
+  args$cubic.regr.window = sort(abs(args$X))[6L]; args$diff.curvatures = NULL
+  expect_error(do.call(plrd, args), "Curvature selection unavailable", fixed = TRUE)
 })
 
 
-test_that("both curvature comparisons receive a clustered covariance", {
+test_that("the curvature F-test receives a clustered covariance", {
   x = rep(c(-(1:8)/8, (1:8)/8), each = 10)
   y = withr::with_seed(731, rnorm(length(x)))
   groups = rep(seq_len(length(x)/2), each = 2)
@@ -166,13 +100,11 @@ test_that("both curvature comparisons receive a clustered covariance", {
     seen[[length(seen) + 1L]] <<- clusters
     got
   }
-  probe.env$curvature_wald_pvalue = function(...) 1
   probe = pretest_for_diff_curv
   environment(probe) = probe.env
-  probe(y, x, .001, 400, groups)
-  expect_length(seen, 2)
+  probe(y, x, .001, groups)
+  expect_length(seen, 1)
   expect_identical(seen[[1]], groups)
-  expect_identical(seen[[2]], groups)
 })
 
 
@@ -184,4 +116,44 @@ test_that("the optimizer's own automatic bound receives cluster labels", {
   got = plrd.optim(y, x, 0, sigma.sq = 1, num.bucket = 40,
                    spline.df = 10, clusters = groups)
   expect_equal(got$Lipschitz.constant, get.Lipschitz.constant(y, x, 0, clusters = groups))
+})
+
+test_that("curvature selection uses a one-coefficient robust F-test", {
+  set.seed(731)
+  x = runif(400, -1, 1)
+  w = as.numeric(x >= 0)
+  y = .5*w + .4*w*x + .2*x^3 + .6*w*x^2 + rnorm(length(x))
+  model = stats::lm(y ~ x + I(x^2) + I(x^3) + w + w:x + w:I(x^2))
+  Z = stats::model.matrix(model)
+  j = match("I(x^2):w", colnames(Z))
+  if(is.na(j)) j = match("w:I(x^2)", colnames(Z))
+  bread = solve(crossprod(Z))
+  r = stats::residuals(model)
+  groups = rep(1:100, each = 4)
+  expect_identical(formals(plrd)$signif.curvature, .01)
+  for(clusters in list(NULL, groups)) {
+    scores = if(is.null(clusters)) Z*(r/(1-stats::hatvalues(model))) else rowsum(Z*r, clusters)
+    V = bread %*% crossprod(scores) %*% bread
+    df = if(is.null(clusters)) stats::df.residual(model) else length(unique(clusters))-1
+    p = stats::pf(stats::coef(model)[j]^2/V[j, j], 1, df, lower.tail = FALSE)
+    expect_false(pretest_for_diff_curv(y, x, p/2, clusters)$diff.curvatures)
+    expect_true(pretest_for_diff_curv(y, x, (1+p)/2, clusters)$diff.curvatures)
+  }
+  x = rep(c(-.9, -.6, -.3, .1, .3, .5, .7), c(1, 5, 5, 5, 5, 5, 5))
+  expect_error(pretest_for_diff_curv(rnorm(length(x)), x, .01), "Unit leverage")
+})
+
+test_that("spline curvature fits support highly imbalanced designs", {
+  for(n.left in c(12, 20)) {
+    x = c(seq(-1, -.01, length.out = n.left),
+          seq(.01, 1, length.out = 120 - n.left))
+    y = sin(3*x) + .05*cos(seq_along(x))
+    for(direction in c(-1, 1)) {
+      for(seed in c(1, 4)) {
+        fit = pretest_for_diff_curv_spline(y, direction*x, .01, seed)
+        expect_true(is.finite(fit$p.value))
+        expect_true(all(is.finite(fit$cv.error)))
+      }
+    }
+  }
 })

@@ -10,7 +10,7 @@ cluster_vcov <- function(X, r, clusters, bread = chol2inv(qr.R(qr(X)))) {
 cubic_coefficient <- function(fit, clusters = NULL) {
   if(!is.null(clusters) && fit$rank < length(stats::coef(fit)))
     stop("Insufficient running-variable support for a clustered cubic fit; ",
-         "change seed/max.window or supply Lipschitz.constant and diff.curvatures.", call. = FALSE)
+         "change seed/cubic.regr.window or supply Lipschitz.constant and diff.curvatures.", call. = FALSE)
   s = summary(fit)$coeff["I(xc^3)", 1:2]
   if(!is.null(clusters)) {
     X = stats::model.matrix(fit)
@@ -18,20 +18,6 @@ cubic_coefficient <- function(fit, clusters = NULL) {
     s[2] = sqrt(cluster_vcov(X, stats::residuals(fit), clusters)[j, j])
   }
   s
-}
-
-curvature_wald_pvalue <- function(b, V, test, clusters = NULL) {
-  if(is.null(clusters))
-    return(stats::pchisq(drop(crossprod(b[test], solve(V[test, test], b[test]))), length(test), lower.tail = FALSE))
-  V = V[test, test, drop = FALSE]
-  d = diag(V)
-  message = "Insufficient independent cluster variation for the curvature Wald test; set diff.curvatures explicitly."
-  if(length(test) >= length(unique(clusters)) || any(!is.finite(d) | d <= 0))
-    stop(message, call. = FALSE)
-  d = sqrt(d)
-  z = b[test]/d
-  solved = tryCatch(solve(V/outer(d, d), z), error = function(e) stop(message, call. = FALSE))
-  stats::pchisq(drop(crossprod(z, solved)), length(test), lower.tail = FALSE)
 }
 
 #' Bias-adjusted Gaussian confidence intervals.
@@ -67,294 +53,41 @@ get.Lipschitz.constant <- function(y, x, threshold,
   df = data.frame(y=y, xc=xc, w=w)
   if(!diff.curvatures){
     cubic_reg <- stats::lm(y ~ w * xc + I(xc^2) + I(xc^3), data = df)
-    s <- cubic_coefficient(cubic_reg, clusters)
-    B <- 6 * max(abs(s[1] + stats::qnorm(alpha.B/2) * s[2]),
-                 abs(s[1] - stats::qnorm(alpha.B/2) * s[2]))
+    s <- cbind(cubic_coefficient(cubic_reg, clusters))
   } else {
-    cubic_left <- stats::lm(y ~ (xc + I(xc^2) + I(xc^3)),
-                            data = df, subset = (xc<0))
-    cubic_right <- stats::lm(y ~ (xc + I(xc^2) + I(xc^3)),
-                             data = df, subset = (xc>=0))
-    s1 <- cubic_coefficient(cubic_left, clusters[xc < 0])
-    s2 <- cubic_coefficient(cubic_right, clusters[xc >= 0])
-    B1 <- 6 * max(abs(s1[1] + stats::qnorm(alpha.B/2) * s1[2]),
-                  abs(s1[1] - stats::qnorm(alpha.B/2) * s1[2]))
-    B2 <- 6 * max(abs(s2[1] + stats::qnorm(alpha.B/2) * s2[2]),
-                  abs(s2[1] - stats::qnorm(alpha.B/2) * s2[2]))
-    B <- max(B1, B2)
+    cubic_left <- stats::lm(y ~ xc + I(xc^2) + I(xc^3), data = df, subset = !w)
+    cubic_right <- stats::lm(y ~ xc + I(xc^2) + I(xc^3), data = df, subset = w)
+    s <- cbind(cubic_coefficient(cubic_left, clusters[!w]),
+               cubic_coefficient(cubic_right, clusters[w]))
   }
+  B <- 6 * max(abs(s[1, ] + stats::qnorm(alpha.B/2) * s[2, ]),
+               abs(s[1, ] - stats::qnorm(alpha.B/2) * s[2, ]))
   eps = stats::sd(y)/(100*(stats::sd(x)^3))
   max(B, eps)
 }
 
-# Validated GOF strata, formed separately on each side of the cutoff.
-curvature_strata <- function(xc, clusters = NULL){
+# Test the quadratic shift in a common cubic with unrestricted jump and slope.
+pretest_for_diff_curv <- function(y, xc, signif.curvature, clusters = NULL){
   W = as.numeric(xc >= 0)
-
-  # bins on each side: the distinct values of xc, or up to 50 quantile bins
-  bins = integer(length(xc))
-  for(side in 0:1){
-    i = which(W == side)
-    v = abs(xc[i])
-    if(length(unique(v)) <= 50){
-      b = match(v, sort(unique(v)))
-    } else {
-      probs = seq(0, 1, length.out = min(50, floor(length(v)/5)) + 1)
-      b = as.integer(cut(v, unique(stats::quantile(v, probs, names = FALSE)), include.lowest = TRUE))
-    }
-    b = match(b, sort(unique(b)))
-    count.support = function(b){
-      counts = tabulate(b)
-      if(!is.null(clusters)){
-        # Three distinct clusters also imply at least three observations.
-        # Recount the union after merging; a cluster can span several bins.
-        distinct = !duplicated(data.frame(bin = b, cluster = clusters[i]))
-        counts = tabulate(b[distinct], nbins = length(counts))
-      }
-      counts
-    }
-    counts = count.support(b)
-    while(length(counts) >= 8 && any(counts < 3)){
-      # Merge the first undersized bin with the next, or the previous bin at the end.
-      small.bin = which(counts < 3)[1]
-      neighbor = if(small.bin < length(counts)) small.bin + 1L else small.bin - 1L
-      labels = sort(unique(b))
-      b[b == labels[small.bin]] = labels[neighbor]
-
-      # Renumber the remaining bins and update their sizes after each merge.
-      b = match(b, sort(unique(b)))
-      counts = count.support(b)
-    }
-    if(length(counts) < 8 || any(counts < 3)){
-      stop("Automatic validation of the linear CATE assumptions requires being able to create ",
-           "at least 8 distinct strata of the running variable on each side of the cutoff, ",
-           "with at least 3 datapoints each",
-           if(!is.null(clusters)) " and at least 3 distinct clusters each",
-           ". To proceed, please set the diff.curvatures argument in ",
-           "the plrd call to either TRUE or FALSE rather than NULL.", call. = FALSE)
-    }
-    bins[i] = 2 * b + side
-  }
-  bins
-}
-
-# Pre-test for diff.curvatures. An HC3 (or clustered) Wald test compares separate cubics on the two sides with a common
-# quadratic and cubic term. A goodness-of-fit check of the separate cubics decides whether the Wald test is used;
-# when the check rejects, bias_aware_pretest decides instead.
-pretest_for_diff_curv <- function(y, xc, signif.curvature, num.bucket, clusters = NULL){
-  W = as.numeric(xc >= 0)
-  bins = curvature_strata(xc, clusters)
-
-  # HC3 Wald test that the quadratic and cubic terms of the separate cubics are equal on the two sides
-  X = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3, W * xc^3)
+  xc = xc/max(abs(xc))
+  X = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3)
   fit = qr(X)
+  if(fit$rank < ncol(X) || length(y) <= ncol(X))
+    stop("Insufficient running-variable support for the curvature F-test; set diff.curvatures explicitly.", call. = FALSE)
   b = qr.coef(fit, y)
   r = qr.resid(fit, y)
   h = rowSums(qr.Q(fit)^2)
+  if(is.null(clusters) && any(1 - h < 1e-10))
+    stop("Unit leverage in the curvature F-test; set diff.curvatures explicitly.", call. = FALSE)
   bread = chol2inv(qr.R(fit))
-  V = if(is.null(clusters)) bread %*% crossprod(X * ifelse(1 - h > 1e-8, r/pmax(1 - h, 1e-8), 0)) %*% bread else
+  V = if(is.null(clusters)) bread %*% crossprod(X * (r/(1 - h))) %*% bread else
     cluster_vcov(X, r, clusters, bread)
-  k = c(6, 8)
-  wald.pvalue = curvature_wald_pvalue(b, V, k, clusters)
-  cubic.differs = isTRUE(wald.pvalue <= signif.curvature)
-
-  # goodness-of-fit check: separate cubics plus bin indicators, on the validated bins;
-  # HC3 Wald test that the bin indicators left after dropping collinear columns are zero
-  keep = tabulate(bins)[bins] > 1
-  Z = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3, W * xc^3)[keep, ]
-  lev = sort(unique(bins[keep]))
-  first = tapply(lev, lev %% 2, min)
-  M = cbind(Z, 1 * outer(bins[keep], setdiff(lev, first), `==`))
-  fit = qr(M)
-  cols = sort(fit$pivot[seq_len(fit$rank)])
-  test = match(cols[cols > ncol(Z)], cols)
-  pvalue = 1
-  if(length(test) > 0 && sum(keep) > length(cols)){
-    M = M[, cols, drop = FALSE]
-    fit = qr(M)
-    b = qr.coef(fit, y[keep])
-    r = qr.resid(fit, y[keep])
-    h = rowSums(qr.Q(fit)^2)
-    bread = chol2inv(qr.R(fit))
-    V = if(is.null(clusters)) bread %*% crossprod(M * ifelse(1 - h > 1e-8, r/pmax(1 - h, 1e-8), 0)) %*% bread else
-      cluster_vcov(M, r, clusters[keep], bread)
-    pvalue = curvature_wald_pvalue(b, V, test, clusters[keep])
-  }
-
-  diff.curvatures = if(pvalue > signif.curvature) cubic.differs else bias_aware_pretest(y, xc, signif.curvature, num.bucket, clusters)
-  list(diff.curvatures = diff.curvatures, separate.cubics = diff.curvatures || cubic.differs)
-}
-
-# Bias-aware test that the second derivatives on the two sides of the threshold are equal. The weights
-# estimate their difference with the smallest worst-case MSE when the third derivative on each side is
-# bounded as in get.Lipschitz.constant; returns TRUE when the test rejects at the given level.
-bias_aware_pretest <- function(y, xc, level, num.bucket, clusters = NULL){
-  # third-derivative bound on each side and residual variance, from separate cubic fits
-  w = xc >= 0
-  left = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = !w)
-  right = stats::lm(y ~ xc + I(xc^2) + I(xc^3), subset = w)
-  s = cbind(cubic_coefficient(left, clusters[!w]), cubic_coefficient(right, clusters[w]))
-  B.side = pmax(6 * pmax(abs(s[1, ] + stats::qnorm(0.05/2) * s[2, ]), abs(s[1, ] - stats::qnorm(0.05/2) * s[2, ])),
-                stats::sd(y)/(100*(stats::sd(xc)^3)))
-  B = max(B.side)
-  sigma.sq = (sum(stats::residuals(left)^2) + sum(stats::residuals(right)^2))/(length(y) - 8)
-
-  # x scaled to [-1, 1]; buckets of x: its distinct values, or equal-width bins split at the threshold
-  scale = max(abs(xc))
-  x = xc/scale
-  B.scaled = B * scale^3
-  if(length(unique(x)) <= num.bucket){
-    bucket = match(x, sort(unique(x)))
-  } else {
-    key = 2 * floor((x - min(x))/diff(range(x)) * (num.bucket - 1)) + (x >= 0)
-    bucket = match(key, sort(unique(key)))
-  }
-
-  # weights are share * coefficient[bucket]; the variance of the estimate is sum(u^2) with
-  # coefficient = root^-1 u, and the moment constraints on u are E u = e
-  precision = rep(1/sigma.sq, length(x))
-  bucket.precision = as.vector(rowsum(precision, bucket))
-  share = precision/bucket.precision[bucket]
-  K = length(bucket.precision)
-  root = diag(sqrt(1/bucket.precision), K)
-  constraint = t(rowsum(share * cbind(w, 1 - w, w * x, (1 - w) * x, w * x^2/2, (1 - w) * x^2/2), bucket))
-  target = c(0, 0, 0, 0, 1, -1)
-  scaled = t(backsolve(root, t(constraint), transpose = TRUE))
-  row.norm = sqrt(rowSums(scaled^2))
-  if(any(row.norm == 0) || qr(t(scaled))$rank != nrow(scaled)){
-    stop("Insufficient running-variable support for the PLRD moment constraints. ",
-         "Use more buckets or a less restrictive curvature model.")
-  }
-  E = scaled/row.norm
-  e = target/row.norm
-
-  # worst-case bias of the weights gamma, in units of B.scaled, and its gradient in gamma
-  sides = lapply(list(which(x < 0), which(x >= 0)), function(idx){
-    d = abs(x[idx])
-    pos = which(d > 0)
-    knots = sort(unique(d[pos]))
-    list(idx = idx, d = d[pos], pos = pos, knots = knots, k = match(d[pos], knots))
-  })
-  worst.bias = function(gamma){
-    value = 0
-    gradient = numeric(length(x))
-    for(j in 1:2){
-      S = sides[[j]]
-      knots = S$knots
-      # between consecutive knots, the bias kernel is a quadratic q2 t^2 + q1 t + q0 in t from 0 to 1
-      mass = as.vector(rowsum(gamma[S$idx][S$pos], S$k))
-      tail.sum = function(v) rev(cumsum(rev(v)))
-      start = c(0, utils::head(knots, -1))
-      width = knots - start
-      m0 = tail.sum(mass)
-      m1 = tail.sum(mass * knots)
-      m2 = tail.sum(mass * knots^2)
-      q2 = width^2 * m0/2
-      q1 = width * (start * m0 - m1)
-      q0 = (m2 - 2 * start * m1 + start^2 * m0)/2
-      # roots of each quadratic in [0, 1]
-      size = pmax(abs(q2), abs(q1), abs(q0))
-      size[size == 0] = 1
-      s2 = q2/size
-      s1 = q1/size
-      s0 = q0/size
-      tol = 32 * .Machine$double.eps
-      r1 = r2 = numeric(length(knots))
-      disc = s1^2 - 4 * s2 * s0
-      quad = which(abs(s2) > tol & disc >= 0)
-      sq = sqrt(pmax(disc[quad], 0))
-      st = -0.5 * (s1[quad] + ifelse(s1[quad] >= 0, sq, -sq))
-      r1[quad] = st/s2[quad]
-      r2[quad] = ifelse(st != 0, s0[quad]/st, -s1[quad]/(2 * s2[quad]))
-      lin = abs(s2) <= tol & abs(s1) > tol
-      r1[lin] = -s0[lin]/s1[lin]
-      r1[!is.finite(r1)] = 0
-      r2[!is.finite(r2)] = 0
-      r1 = pmin(1, pmax(0, r1))
-      r2 = pmin(1, pmax(0, r2))
-      # integral of the absolute kernel, piece by piece between the roots
-      brk = cbind(0, pmin(r1, r2), pmax(r1, r2), 1)
-      v = 0
-      i0 = i1 = i2 = numeric(length(knots))
-      for(l in 1:3){
-        lo = brk[, l]
-        up = brk[, l + 1]
-        mid = (lo + up)/2
-        sgn = sign((q2 * mid + q1) * mid + q0)
-        p0 = up - lo
-        p1 = (up^2 - lo^2)/2
-        p2 = (up^3 - lo^3)/3
-        v = v + sum(sgn * width * (q0 * p0 + q1 * p1 + q2 * p2))
-        i0 = i0 + sgn * width * p0
-        i1 = i1 + sgn * width * (start * p0 + width * p1)
-        i2 = i2 + sgn * width * (start^2 * p0 + 2 * start * width * p1 + width^2 * p2)
-      }
-      c0 = cumsum(i0)
-      c1 = cumsum(i1)
-      c2 = cumsum(i2)
-      g = numeric(length(S$idx))
-      g[S$pos] = (S$d^2 * c0[S$k] - 2 * S$d * c1[S$k] + c2[S$k])/2
-      value = value + B.side[j]/B * max(0, v)
-      gradient[S$idx] = B.side[j]/B * g
-    }
-    list(value = value, gradient = gradient)
-  }
-
-  # cutting-plane minimization of the variance plus the squared worst-case bias: each iteration solves
-  # a dual quadratic program over the current cuts (lower bound), evaluates the objective at its
-  # projection onto the moment constraints (upper bound), and adds a cut from the bias gradient
-  m = nrow(E)
-  ineq = -seq_len(m)
-  R = chol(tcrossprod(E))
-  A = cbind(rbind(t(E), 0), c(rep(0, K), 1))
-  bvec = c(e, 0)
-  best = list(objective = Inf)
-  lower = -Inf
-  gap = Inf
-  for(iteration in 1:1000){
-    gram = crossprod(A)
-    mult = tryCatch(quadprog::solve.QP(gram/2 + diag(1e-12 * max(diag(gram)), ncol(A)), bvec,
-                                       diag(ncol(A))[, ineq, drop = FALSE], numeric(ncol(A) - m))$solution,
-                    error = identity)
-    if(inherits(mult, "error")){
-      if(iteration == 1) stop("The primal optimizer failed: ", conditionMessage(mult))
-      warning("The primal optimizer stopped at iteration ", iteration, " (", conditionMessage(mult),
-              "); keeping its best weights, with relative gap ", signif(gap/max(best$objective, 1e-30), 3), ".",
-              call. = FALSE)
-      break
-    }
-    mult[ineq] = pmax(0, mult[ineq])
-    z = drop(A %*% mult)/2
-    lower = max(lower, sum(bvec * mult) - sum(z^2))
-    u = z[seq_len(K)]
-    u = u - drop(crossprod(E, backsolve(R, forwardsolve(t(R), drop(E %*% u) - e))))
-    coefficient = backsolve(root, u)
-    gamma = share * coefficient[bucket]
-    bias = worst.bias(gamma)
-    upper = sum(u^2) + (B.scaled * bias$value)^2
-    if(upper < best$objective){
-      best = list(gamma = gamma, bias.norm = bias$value, coefficient = coefficient, objective = upper)
-    }
-    gap = max(0, best$objective - lower)
-    if(gap <= 1e-7 * max(best$objective, 1e-30)) break
-    active = c(seq_len(m), m + which(mult[ineq] > 0))
-    A = A[, active, drop = FALSE]
-    bvec = bvec[active]
-    cut = c(-B.scaled * backsolve(root, as.vector(rowsum(share * bias$gradient, bucket)), transpose = TRUE), 1)
-    A = cbind(A, cut/sqrt(sum(cut^2)))
-    bvec = c(bvec, 0)
-  }
-  if(max(abs(drop(constraint %*% best$coefficient) - target)) > 1e-7){
-    stop("The optimizer did not satisfy the moment constraints.")
-  }
-
-  # estimate on the original scale, its HC3 (or clustered) standard error, and the bias-aware test
-  a = best$gamma/scale^2
-  nz = a != 0
-  quad.fit = stats::lm(y ~ w * (xc + I(xc^2)), weights = a^2, subset = nz)
-  se = if(is.null(clusters)) sqrt(sum(a[nz]^2 * stats::residuals(quad.fit)^2/(1 - stats::hatvalues(quad.fit))^2)) else
-    sqrt(sum(rowsum(a[nz] * stats::residuals(quad.fit), clusters[nz])^2))
-  abs(sum(a * y)) > get.plusminus(B * scale * best$bias.norm, se, 1 - level)
+  if(!is.finite(V[6, 6]) || V[6, 6] <= 0)
+    stop("Insufficient variation for the curvature F-test; set diff.curvatures explicitly.", call. = FALSE)
+  df = if(is.null(clusters)) length(y) - ncol(X) else length(unique(clusters)) - 1
+  pvalue = stats::pf(b[6]^2/V[6, 6], 1, df, lower.tail = FALSE)
+  different = isTRUE(pvalue <= signif.curvature)
+  list(diff.curvatures = different)
 }
 
 #' Extract plrd coefficient
@@ -701,10 +434,11 @@ plot.plrd = function(x,
   xx_left = xx_right = yy_left = yy_right = numeric(0)
   if (type != "weights") {
     # Only fit the outcome spline when its curves will be drawn.
+    in.window = abs(x$X - threshold) <= x$cubic.regr.window
     fit = fit_constrained_spline(
-      y = x$Y - x$tau.hat * ge.threshold,
-      x = x$X - threshold,
-      w = ge.threshold,
+      y = (x$Y - x$tau.hat * ge.threshold)[in.window],
+      x = (x$X - threshold)[in.window],
+      w = ge.threshold[in.window],
       spline.df = spline.df,
       B = x$Lipschitz.constant,
       diff.curvatures = x$diff.curvatures

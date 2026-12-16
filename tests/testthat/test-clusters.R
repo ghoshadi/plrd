@@ -50,6 +50,7 @@ test_that("cluster optimization improves its working variance plus squared bias"
 
 test_that("cross-fitting keeps clusters together and leaves RNG unchanged", {
   args = cluster_example()
+  args$cubic.regr.window = max(abs(args$X - args$threshold))
   original.optim = plrd.optim
   seen = list()
   recording.env = new.env(parent = environment(plrd))
@@ -85,17 +86,14 @@ test_that("the clustered SE equals the full block sandwich", {
   expect_equal(fit$tau.hat, sum(fit$gamma * args$Y))
 })
 
-test_that("cluster labels and window filtering preserve alignment", {
+test_that("cluster labels and full-sample weights preserve alignment", {
   args = cluster_example()
-  args$max.window = .65
+  args$cubic.regr.window = .65
   windowed = do.call(plrd, args)
-  inside = abs(args$X) <= args$max.window
-  smaller = args
-  for (name in c("Y", "X", "clusters")) smaller[[name]] = smaller[[name]][inside]
-  trimmed = do.call(plrd, smaller)
-  expect_equal(windowed$gamma[inside], trimmed$gamma)
-  expect_true(all(windowed$gamma[!inside] == 0))
-  expect_equal(windowed$sampling.se, trimmed$sampling.se)
+  inside = abs(args$X) <= args$cubic.regr.window
+  expect_length(windowed$gamma, length(args$Y))
+  expect_true(any(windowed$gamma[!inside] != 0))
+  expect_equal(windowed$tau.hat, sum(windowed$gamma * args$Y))
   args$clusters = factor(paste0("group-", args$clusters), levels = paste0("group-", 80:1))
   relabeled = do.call(plrd, args)
   expect_equal(relabeled$gamma, windowed$gamma)
@@ -111,14 +109,17 @@ test_that("clustered fits preserve the existing scale conventions", {
   scaled$Lipschitz.constant = 7/27*args$Lipschitz.constant
   scaled$sigma.sq = 49*args$sigma.sq
   other = do.call(plrd, scaled)
-  expect_equal(other$gamma, fit$gamma, tolerance = 1e-8)
-  expect_equal(other$tau.hat, 7*fit$tau.hat, tolerance = 1e-8)
-  expect_equal(other$sampling.se, 7*fit$sampling.se, tolerance = 1e-8)
-  expect_equal(other$max.bias, 7*fit$max.bias, tolerance = 1e-8)
+  # Bandwidth/API tests use tighter tolerances; these comparisons also include
+  # the optimizer's response to roundoff in independently selected windows.
+  expect_equal(other$gamma, fit$gamma, tolerance = 1e-7)
+  expect_equal(other$tau.hat, 7*fit$tau.hat, tolerance = 1e-6)
+  expect_equal(other$sampling.se, 7*fit$sampling.se, tolerance = 1e-6)
+  expect_equal(other$max.bias, 7*fit$max.bias, tolerance = 1e-6)
 })
 
 test_that("cluster validation rejects unsupported inputs", {
   args = cluster_example()
+  args$cubic.regr.window = max(abs(args$X - args$threshold))
   for (rho in list(-.1, 1, Inf, NA_real_, numeric(), c(.2, .5), "0.5")) {
     bad = args; bad$rho = rho
     expect_error(do.call(plrd, bad), "rho")

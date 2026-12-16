@@ -9,12 +9,12 @@ plrd(
   X,
   threshold,
   W = NULL,
-  max.window = NULL,
+  cubic.regr.window = NULL,
   Lipschitz.constant = NULL,
   sigma.sq = NULL,
   alpha = 0.95,
   diff.curvatures = NULL,
-  signif.curvature = 0.001,
+  signif.curvature = 0.01,
   bin.width = NULL,
   num.bucket = 400,
   use.spline = TRUE,
@@ -36,7 +36,15 @@ plrd(
 \item{W}{The treatment indicator. Only sharp RD is supported for now, so supplied
 indicators must match \code{X >= threshold} or execution halts. Default is NULL.}
 
-\item{max.window}{A reasonable window for estimating the Lipschitz bound on curvature accurately. Default is the whole range.}
+\item{cubic.regr.window}{Maximum distance from the cutoff used for cubic calibration.
+Weight optimization uses the full sample with bin width 2 * cubic.regr.window / num.bucket
+unless bin.width is supplied. The grid is anchored at the cutoff.
+Default reconstructs the MSERD cubic-pilot bandwidth d_bw_d using rdrobust's
+public API. Its preliminary pilot is enlarged, if needed, to include five
+distinct running-variable values per side for the public quartic fit.
+If fewer than five are available on either side, supply cubic.regr.window explicitly.
+When curvature and the Lipschitz constant are supplied, the cubic pilot is
+skipped and cubic.regr.window defaults to the maximum distance from the cutoff.}
 
 \item{Lipschitz.constant}{A Lipschitz bound for the second derivative of mu_w(x) = E(Y(w) | X = x).}
 
@@ -45,18 +53,22 @@ indicators must match \code{X >= threshold} or execution halts. Default is NULL.
 \item{alpha}{Coverage probability of confidence intervals.}
 
 \item{diff.curvatures}{Set true if user believes the curvatures are different before and after the threshold c.
-If NULL, we run a pre-test as described in the paper. Its goodness-of-fit
-check requires at least eight strata on each side of the cutoff, with at
-least three observations per stratum and, when clusters are supplied, at
-least three distinct clusters represented in each stratum. Adjacent strata
-are merged to meet these minimums within max.window.}
+If NULL, different curvatures are selected when either the full-sample spline
+test or the cubic test within cubic.regr.window rejects. Both test the quadratic
+treatment interaction, allowing unrestricted treatment intercept and slope.
+The natural spline uses five-fold cross-validation over degrees of freedom 4:7.
+Tests use HC3, or the existing cluster sandwich and cluster
+degrees of freedom when clusters are supplied.
+The spline decision can change when the running variable is reflected.
+When TRUE, the Lipschitz bound is the larger of separate left/right cubic bounds.}
 
-\item{signif.curvature}{Significance level for testing whether curvature is different before and after the threshold,
-used when diff.curvatures = NULL.}
+\item{signif.curvature}{Significance level of each curvature F-test, without
+an additional multiplicity adjustment. Default is 0.01.}
 
-\item{bin.width}{Bin width for discrete approximation.}
+\item{bin.width}{Bin width for discrete approximation. Defaults to 2 * cubic.regr.window / num.bucket.}
 
-\item{num.bucket}{Number of bins for discrete approximation. Can only be used if bin.width = NULL.}
+\item{num.bucket}{Target number of bins across the cubic calibration window.
+The full sample may require additional bins. Ignored when bin.width is supplied.}
 
 \item{use.spline}{Whether non-parametric components should be modeled as cubic splines
 in order to reduce the number of optimization parameters, and potentially
@@ -64,7 +76,7 @@ improving computational performance.}
 
 \item{spline.df}{Number of degrees of freedom (per running variable) used for spline computation. Default (NULL) is 40.}
 
-\item{seed}{Random seed for the sample splits. Applied through \code{withr::with_seed()} so that the user's random number state is left unchanged.}
+\item{seed}{Random seed for cross-validation and sample splitting. Applied through \code{withr::with_seed()} so that the user's random number state is left unchanged.}
 
 \item{use.homoskedastic.variance}{Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroskedastic standard errors).}
 
@@ -91,7 +103,7 @@ cluster membership matrix. The reported sampling standard error instead uses
 the cluster sandwich based on signed, unadjusted regression residual scores
 (CR0), so rho is a tuning parameter rather than an inference assumption.
 This is inference for many independent clusters; no few-cluster adjustment
-is made. At least two clusters must remain after max.window filtering, and
+is made. At least two clusters must remain after cubic.regr.window filtering, and
 each sampled fold must have at least three distinct X values on each side.
 Automatic curvature tests and cubic-pilot uncertainty use cluster-robust
 covariance estimates when clusters are supplied. If a joint test lacks
