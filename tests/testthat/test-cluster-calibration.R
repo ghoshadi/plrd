@@ -51,7 +51,7 @@ test_that("common and separate cubic bounds use the appropriate coefficient SEs"
 test_that("a curvature test with one cluster gives an actionable error", {
   x = rep(c(-(1:8)/8, (1:8)/8), each = 10)
   y = withr::with_seed(731, rnorm(length(x)))
-  expect_error(pretest_for_diff_curv(y, x, .001, rep(1, length(x))),
+  expect_error(cubic_pretest(y, x, .01, rep(1, length(x))),
                "diff.curvatures explicitly", fixed = TRUE)
 })
 
@@ -80,9 +80,9 @@ test_that("clustered PLRD supports fully automatic calibration reproducibly", {
     args$diff.curvatures = separate
     expect_error(do.call(plrd, args), NA)
   }
-  # Six observations cannot identify the seven-column cubic model.
-  args$cubic.regr.window = sort(abs(args$X))[6L]; args$diff.curvatures = NULL
-  expect_error(do.call(plrd, args), "Curvature selection unavailable", fixed = TRUE)
+  # Six observations leave too few distinct X values in each fold.
+  args$max.window = sort(abs(args$X))[6L]; args$diff.curvatures = NULL
+  expect_error(do.call(plrd, args), "Each fold needs three distinct X values on each side", fixed = TRUE)
 })
 
 
@@ -92,7 +92,7 @@ test_that("the curvature F-test receives a clustered covariance", {
   groups = rep(seq_len(length(x)/2), each = 2)
   original = cluster_vcov
   seen = list()
-  probe.env = new.env(parent = environment(pretest_for_diff_curv))
+  probe.env = new.env(parent = environment(cubic_pretest))
   probe.env$cluster_vcov = function(X, r, clusters, bread) {
     got = original(X, r, clusters, bread)
     expected = dense_cluster_vcov(X, r, clusters)
@@ -100,9 +100,9 @@ test_that("the curvature F-test receives a clustered covariance", {
     seen[[length(seen) + 1L]] <<- clusters
     got
   }
-  probe = pretest_for_diff_curv
+  probe = cubic_pretest
   environment(probe) = probe.env
-  probe(y, x, .001, groups)
+  probe(y, x, .01, groups)
   expect_length(seen, 1)
   expect_identical(seen[[1]], groups)
 })
@@ -116,44 +116,4 @@ test_that("the optimizer's own automatic bound receives cluster labels", {
   got = plrd.optim(y, x, 0, sigma.sq = 1, num.bucket = 40,
                    spline.df = 10, clusters = groups)
   expect_equal(got$Lipschitz.constant, get.Lipschitz.constant(y, x, 0, clusters = groups))
-})
-
-test_that("curvature selection uses a one-coefficient robust F-test", {
-  set.seed(731)
-  x = runif(400, -1, 1)
-  w = as.numeric(x >= 0)
-  y = .5*w + .4*w*x + .2*x^3 + .6*w*x^2 + rnorm(length(x))
-  model = stats::lm(y ~ x + I(x^2) + I(x^3) + w + w:x + w:I(x^2))
-  Z = stats::model.matrix(model)
-  j = match("I(x^2):w", colnames(Z))
-  if(is.na(j)) j = match("w:I(x^2)", colnames(Z))
-  bread = solve(crossprod(Z))
-  r = stats::residuals(model)
-  groups = rep(1:100, each = 4)
-  expect_identical(formals(plrd)$signif.curvature, .01)
-  for(clusters in list(NULL, groups)) {
-    scores = if(is.null(clusters)) Z*(r/(1-stats::hatvalues(model))) else rowsum(Z*r, clusters)
-    V = bread %*% crossprod(scores) %*% bread
-    df = if(is.null(clusters)) stats::df.residual(model) else length(unique(clusters))-1
-    p = stats::pf(stats::coef(model)[j]^2/V[j, j], 1, df, lower.tail = FALSE)
-    expect_false(pretest_for_diff_curv(y, x, p/2, clusters)$diff.curvatures)
-    expect_true(pretest_for_diff_curv(y, x, (1+p)/2, clusters)$diff.curvatures)
-  }
-  x = rep(c(-.9, -.6, -.3, .1, .3, .5, .7), c(1, 5, 5, 5, 5, 5, 5))
-  expect_error(pretest_for_diff_curv(rnorm(length(x)), x, .01), "Unit leverage")
-})
-
-test_that("spline curvature fits support highly imbalanced designs", {
-  for(n.left in c(12, 20)) {
-    x = c(seq(-1, -.01, length.out = n.left),
-          seq(.01, 1, length.out = 120 - n.left))
-    y = sin(3*x) + .05*cos(seq_along(x))
-    for(direction in c(-1, 1)) {
-      for(seed in c(1, 4)) {
-        fit = pretest_for_diff_curv_spline(y, direction*x, .01, seed)
-        expect_true(is.finite(fit$p.value))
-        expect_true(all(is.finite(fit$cv.error)))
-      }
-    }
-  }
 })

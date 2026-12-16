@@ -5,20 +5,20 @@ test_that("the default window matches the rdrobust 4.1.3 cubic pilot", {
   rng = .Random.seed
   # Reference values from unmodified rdrobust 4.1.3, p = 1, q = 2, MSERD.
   d = rdrobust_d_bw(y, x, 0)
-  # Quartic fits vary slightly across R/BLAS platforms; retain a tight
-  # characterization without requiring agreement at floating-point noise.
-  expect_equal(d, .66509936326065111, tolerance = 1e-9)
+  expect_equal(d, .66509936326065111, tolerance = 1e-12)
   expect_equal(rdrobust_d_bw(y, x, 0, rep(1:100, each = 5)),
-               .66013271391244033, tolerance = 1e-9)
+               .66013271391244033, tolerance = 1e-12)
   expect_equal(rdrobust_d_bw(3*y, 7 + 2*x, 7), 2*d, tolerance = 1e-10)
   expect_identical(.Random.seed, rng)
   expect_warning(discrete <- rdrobust_d_bw(y, round(x, 1), 0), "Mass points")
   expect_equal(discrete, 1.0000000149011612, tolerance = 1e-12)
 
   fit = plrd(y, x, 0)
-  expect_equal(fit$cubic.regr.window, d)
-  expect_equal(plrd(y, x, 0, cubic.regr.window = d), fit)
-  expect_true(any(fit$gamma[abs(x) > d] != 0))
+  expect_equal(fit$max.window, d)
+  # same curvature choice in both fits
+  expect_equal(plrd(y, x, 0, max.window = d, diff.curvatures = fit$diff.curvatures),
+               plrd(y, x, 0, diff.curvatures = fit$diff.curvatures))
+  expect_true(all(fit$gamma[abs(x) > d] == 0))
 })
 
 test_that("the public pilot expands sparse support and rejects an unidentified quartic", {
@@ -35,5 +35,5 @@ test_that("the public pilot expands sparse support and rejects an unidentified q
 
   sparse = rep(c(-.8, -.5, -.2, -.1, .1, .2, .5, .8), each = 4)
   expect_error(rdrobust_d_bw(sin(seq_along(sparse)), sparse, 0),
-               "five distinct.*cubic.regr.window explicitly")
+               "five distinct.*max.window explicitly")
 })

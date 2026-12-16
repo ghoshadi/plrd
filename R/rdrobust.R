@@ -4,7 +4,7 @@
 # https://cran.r-project.org/web/packages/rdrobust/refman/rdrobust.html
 # Reference implementation/version characterized by the tests: rdrobust 4.1.3.
 rdrobust_d_bw <- function(Y, X, threshold, clusters = NULL) {
-  unavailable <- function() stop("Could not select a cubic-pilot window; supply cubic.regr.window explicitly.",
+  unavailable <- function() stop("Could not select a cubic-pilot window; supply max.window explicitly.",
                                  call. = FALSE)
   if (length(X) != length(Y) || length(X) < 2L ||
       any(!is.finite(X)) || any(!is.finite(Y)) ||
@@ -24,7 +24,7 @@ rdrobust_d_bw <- function(Y, X, threshold, clusters = NULL) {
   locations <- lengths(distance)
   if (any(locations < 5L))
     stop("The cubic-pilot window needs five distinct running-variable values on each side; ",
-         "supply cubic.regr.window explicitly.", call. = FALSE)
+         "supply max.window explicitly.", call. = FALSE)
   span <- vapply(distance, max, numeric(1))
   pad <- 1 + sqrt(.Machine$double.eps)
 
@@ -54,7 +54,7 @@ rdrobust_d_bw <- function(Y, X, threshold, clusters = NULL) {
   # orders. Only the preliminary pilot is enlarged; the final d still uses the
   # formula and usual bounds below. If an entire side has fewer than five
   # distinct scores, the full-range quartic is unidentified too: the error above
-  # asks the caller to choose cubic.regr.window, which bypasses this selector entirely.
+  # asks the caller to choose max.window, which bypasses this selector entirely.
   c_bw <- max(c_bw, max(vapply(distance, function(z) z[5L], numeric(1))) * pad)
   args <- list(y = y, x = x, c = 0, p = 3, q = 4, deriv = 3,
                h = c_bw, kernel = "tri", nnmatch = 3,

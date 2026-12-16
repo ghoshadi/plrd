@@ -6,39 +6,30 @@
 #' @param Y The outcomes.
 #' @param X The running variable.
 #' @param threshold Sharp Regression Discontinuity threshold "c" at which CATE is to be estimated.
-#' @param cubic.regr.window Maximum distance from the cutoff used for cubic calibration.
-#' Weight optimization uses the full sample with bin width 2 * cubic.regr.window / num.bucket
-#' unless bin.width is supplied. The grid is anchored at the cutoff.
-#' Default reconstructs the MSERD cubic-pilot bandwidth d_bw_d using rdrobust's
-#' public API. Its preliminary pilot is enlarged, if needed, to include five
-#' distinct running-variable values per side for the public quartic fit.
-#' If fewer than five are available on either side, supply cubic.regr.window explicitly.
-#' When curvature and the Lipschitz constant are supplied, the cubic pilot is
-#' skipped and cubic.regr.window defaults to the maximum distance from the cutoff.
+#' @param max.window Maximum distance from the cutoff used for calibration and estimation.
+#' Default (NULL) is rdrobust's default (mserd) first-stage bandwidth for p = 1.
 #' @param W The treatment indicator. Only sharp RD is supported for now, so supplied
 #' indicators must match `X >= threshold` or execution halts. Default is NULL.
 #' @param Lipschitz.constant A Lipschitz bound for the second derivative of mu_w(x) = E(Y(w) | X = x).
+#' If NULL, it is estimated on the other fold of a two-fold split within the window as 6 times the absolute
+#' x^3 coefficient plus 1.96 HC3 standard errors: from separate cubics, taking the larger of the two sides,
+#' with different curvatures, and from y ~ w * (1 + xc) + I(xc^2) + I(xc^3) otherwise.
 #' @param sigma.sq An estimate of the homoskedastic variance of Y conditional on X.
 #' @param alpha Coverage probability of confidence intervals.
 #' @param diff.curvatures Set true if user believes the curvatures are different before and after the threshold c.
-#' If NULL, different curvatures are selected when either the full-sample spline
-#' test or the cubic test within cubic.regr.window rejects. Both test the quadratic
-#' treatment interaction, allowing unrestricted treatment intercept and slope.
-#' The natural spline uses five-fold cross-validation over degrees of freedom 4:7.
-#' Tests use HC3, or the existing cluster sandwich and cluster
-#' degrees of freedom when clusters are supplied.
-#' The spline decision can change when the running variable is reflected.
-#' When TRUE, the Lipschitz bound is the larger of separate left/right cubic bounds.
-#' @param signif.curvature Significance level of each curvature F-test, without
-#' an additional multiplicity adjustment. Default is 0.01.
-#' @param bin.width Bin width for discrete approximation. Defaults to 2 * cubic.regr.window / num.bucket.
-#' @param num.bucket Target number of bins across the cubic calibration window.
-#' The full sample may require additional bins. Ignored when bin.width is supplied.
+#' If NULL, an HC3 F-test of the treatment-by-x^2 interaction in y ~ w * (1 + xc + I(xc^2)) + I(xc^3) on the
+#' window decides; if it does not reject, the same interaction is tested in a natural-spline model on the full
+#' sample, or on the window when max.window is supplied (spline degrees of freedom 4 to 7, chosen by five-fold
+#' cross-validation), and diff.curvatures is TRUE
+#' if either test rejects. With clusters, the tests use the cluster sandwich and cluster degrees of freedom.
+#' @param signif.curvature Significance level of the curvature F-tests. Default is 0.01.
+#' @param bin.width Bin width for discrete approximation.
+#' @param num.bucket Number of bins for discrete approximation. Can only be used if bin.width = NULL.
 #' @param use.spline Whether non-parametric components should be modeled as cubic splines
 #'                   in order to reduce the number of optimization parameters, and potentially
 #'                   improving computational performance.
 #' @param spline.df Number of degrees of freedom (per running variable) used for spline computation. Default (NULL) is 40.
-#' @param seed Random seed for cross-validation and sample splitting. Applied through `withr::with_seed()` so that the user's random number state is left unchanged.
+#' @param seed Random seed for the sample splits. Applied through `withr::with_seed()` so that the user's random number state is left unchanged.
 #' @param use.homoskedastic.variance Whether confidence intervals should be built assuming homoskedasticity. As default we use FALSE (i.e., use heteroskedastic standard errors).
 #' @param verbose Whether the optimizer should print progress information.
 #' @param clusters Optional vector of cluster labels, aligned with Y and X. With
@@ -53,10 +44,10 @@
 #' the cluster sandwich based on signed, unadjusted regression residual scores
 #' (CR0), so rho is a tuning parameter rather than an inference assumption.
 #' This is inference for many independent clusters; no few-cluster adjustment
-#' is made. At least two clusters must remain after cubic.regr.window filtering, and
+#' is made. At least two clusters must remain after max.window filtering, and
 #' each sampled fold must have at least three distinct X values on each side.
 #' Automatic curvature tests and cubic-pilot uncertainty use cluster-robust
-#' covariance estimates when clusters are supplied. If a joint test lacks
+#' covariance estimates when clusters are supplied. If a test lacks
 #' independent cluster variation, supply diff.curvatures explicitly.
 #' sigma.sq is a working
 #' marginal noise scale. Weight plots display bin-average weights;
@@ -85,7 +76,7 @@
 #'
 #' @export
 plrd <- function (Y, X, threshold, W = NULL,
-                  cubic.regr.window = NULL,
+                  max.window = NULL,
                   Lipschitz.constant = NULL,
                   sigma.sq = NULL,
                   alpha = 0.95,
@@ -135,170 +126,134 @@ plrd <- function (Y, X, threshold, W = NULL,
     message("Detected observations with running variable equal to the threshold; assigning them to the treated group.")
   }
 
-  # A pilot is needed only for automatic calibration. Fully supplied nuisance
-  # parameters also support discrete designs that cannot identify a quartic.
-  needs.cubic.calibration = is.null(diff.curvatures) || is.null(Lipschitz.constant)
-  if(is.null(cubic.regr.window)){
-    cubic.regr.window = if(needs.cubic.calibration)
-      rdrobust_d_bw(Y, X, threshold, clusters) else max(abs(X - threshold))
-  }
-  # Fix resolution before adding observations outside the calibration window.
-  if(is.null(bin.width)) bin.width = 2 * cubic.regr.window / num.bucket
+  # Window: rdrobust's default (mserd) first-stage bandwidth for p = 1, unless max.window is given
+  user.window = !is.null(max.window)
+  window = rep(if(user.window) max.window else rdrobust_d_bw(Y, X, threshold, clusters), 2)
+  max.window = max(window)
   X.orig = X; Y.orig = Y; clusters.orig = clusters
-  eff.indices = which(abs(X - threshold) <= cubic.regr.window)
+  eff.indices = which(X - threshold >= -window[1] & X - threshold <= window[2])
   X = X[eff.indices]; Y = Y[eff.indices]; W = W[eff.indices]
   clusters = clusters[eff.indices]
 
-  # Determining whether different curvatures should be used before and after the threshold
-  Xc = X - threshold
-  df = data.frame(Y = Y, Xc = Xc, W = W)
-  if(is.null(diff.curvatures)){
-      cubic = tryCatch(pretest_for_diff_curv(Y, Xc, signif.curvature,
-                         clusters)$diff.curvatures, error = function(e) NA)
-      if(isTRUE(cubic)) {
-        diff.curvatures = TRUE
-      } else {
-        spline = tryCatch(pretest_for_diff_curv_spline(Y.orig, X.orig - threshold,
-                            signif.curvature, seed, clusters.orig)$diff.curvatures,
-                          error = function(e) NA)
-        diff.curvatures = spline | cubic
-      }
-      if(is.na(diff.curvatures))
-        stop("Curvature selection unavailable; set diff.curvatures explicitly.", call. = FALSE)
-  }
-
+  df = data.frame(Y = Y, Xc = X - threshold, W = W)
   scale.Y = diff(range(df$Y)); Y.scaled = df$Y/scale.Y
-  X.scaled = threshold + (df$Xc)/cubic.regr.window
+  X.scaled = threshold + (df$Xc)/max.window
+  if(!is.null(bin.width)) bin.width = bin.width/max.window
   if(is.null(dim(X.scaled))) X.scaled = matrix(X.scaled, ncol = 1)
   n = length(Y)
   cluster.id = if (is.null(clusters)) seq_len(n) else match(clusters, unique(clusters))
   num.clusters = max(cluster.id)
-  if (!is.null(clusters) && num.clusters < 2L) stop("At least two clusters must remain in cubic.regr.window.")
+  if (!is.null(clusters) && num.clusters < 2L) stop("At least two clusters must remain in max.window.")
 
-  # cross-fitting setup
-  withr::with_seed(seed = seed,
-                   if(is.null(Lipschitz.constant)){
-                     # The following loop guards against unfortunate sample splits where B.fold1 and B.fold2 are vastly different
-                     B.ratio = Inf; trial = 0; max.trial = 300
-                     while((B.ratio > 1.05)&(trial < max.trial)){
-                       folds.new <- sample(rep(1:2, length.out = num.clusters))[cluster.id]
-                       fold2.idx <- which(folds.new == 1)
-                       fold1.idx <- which(folds.new != 1)
-                       # Estimating Lipschitz.constant (the Lipschitz constant for second derivative)
-                       # B.fold1 and B.fold2 are to be used for fold1.idx and fold2.idx, respectively
-                       B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, diff.curvatures, clusters = clusters[fold1.idx])
-                       B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, diff.curvatures, clusters = clusters[fold2.idx])
-                       if(B.ratio > max(B.fold1 / B.fold2, B.fold2 / B.fold1)){
-                         folds = folds.new
-                         B.ratio = max(B.fold1 / B.fold2, B.fold2 / B.fold1)
-                       }
-                       trial = trial + 1
-                     }
-                     fold2.idx <- which(folds == 1)
-                     fold1.idx <- which(folds != 1)
-                     B.fold2 = get.Lipschitz.constant(Y.scaled[fold1.idx], X.scaled[fold1.idx], threshold, diff.curvatures, clusters = clusters[fold1.idx])
-                     B.fold1 = get.Lipschitz.constant(Y.scaled[fold2.idx], X.scaled[fold2.idx], threshold, diff.curvatures, clusters = clusters[fold2.idx])
-                     if(trial==max.trial){
-                       message("The estimated Lipschitz constants for curvatures differ vastly across the sample splits, even after trying 300 different sample splits. We are proceeding with a more conservative estimate: taking the maximum across sample splits.")
-                       B.conservative = max(B.fold1, B.fold2)
-                       B.fold1 = B.fold2 = B.conservative
-                     }
-                   } else {
-                     B.fold1 = B.fold2 = Lipschitz.constant * (cubic.regr.window^3) / scale.Y
-                     folds <- sample(rep(1:2, length.out = num.clusters))[cluster.id]
-                     fold2.idx <- which(folds == 1)
-                     fold1.idx <- which(folds != 1)
-                   }
-  )
+  # one random split into two folds
+  folds = withr::with_seed(seed = seed, sample(rep(1:2, length.out = num.clusters)))[cluster.id]
+  fold2.idx <- which(folds == 1)
+  fold1.idx <- which(folds != 1)
   if (!is.null(clusters)) {
     for (idx in list(fold1.idx, fold2.idx)) {
       support = vapply(0:1, function(w) length(unique(X[idx][W[idx] == w])), integer(1))
-      if (any(support < 3L)) stop("Each fold needs three distinct X values on each side; try another seed or cubic.regr.window.")
+      if (any(support < 3L)) stop("Each fold needs three distinct X values on each side; try another seed or max.window.")
     }
   }
-  if(verbose) message("Estimated Lipschitz constant for curvature for cross-fitting folds:",
-                          round(B.fold1*scale.Y/(cubic.regr.window^3),3),
-                          round(B.fold2*scale.Y/(cubic.regr.window^3),3)) # Adjusted for scaling
 
-  # Estimation of sigma.sq to be used for fold1.idx
-  sigma.sq.fold1 = if(is.null(sigma.sq)) summary(stats::lm(Y.scaled[fold2.idx] ~ X.scaled[fold2.idx] * W[fold2.idx]))$sigma^2 else sigma.sq/scale.Y^2
-
-  # Estimation of sigma.sq to be used for fold2.idx
-  sigma.sq.fold2 = if(is.null(sigma.sq)) summary(stats::lm(Y.scaled[fold1.idx] ~ X.scaled[fold1.idx] * W[fold1.idx]))$sigma^2 else sigma.sq/scale.Y^2
-
-  if(max(sigma.sq.fold1/sigma.sq.fold2, sigma.sq.fold2/sigma.sq.fold1) > 1.05){
-    sigma.sq = max(sigma.sq.fold1, sigma.sq.fold2)
-    sigma.sq.fold1 = sigma.sq.fold2 <- sigma.sq
+  # pre-test: cubic test on the whole window, then, unless it rejects, the spline test on the full sample (on the
+  # window when max.window is supplied)
+  pretest.pvalue = spline.pvalue = NA_real_
+  if(is.null(diff.curvatures)){
+    cubic = tryCatch(cubic_pretest(Y, df$Xc, signif.curvature, clusters), error = function(e) NULL)
+    if(!is.null(cubic)) pretest.pvalue = cubic$p.value
+    if(isTRUE(cubic$diff.curvatures)) {
+      diff.curvatures = TRUE
+    } else {
+      spline = tryCatch(if(user.window) pretest_for_diff_curv_spline(Y, df$Xc, signif.curvature, seed, clusters) else
+                          pretest_for_diff_curv_spline(Y.orig, X.orig - threshold, signif.curvature, seed, clusters.orig),
+                        error = function(e) NULL)
+      if(!is.null(spline)) spline.pvalue = spline$p.value
+      diff.curvatures = (if(is.null(spline)) NA else spline$diff.curvatures) | (if(is.null(cubic)) NA else cubic$diff.curvatures)
+    }
+    if(is.na(diff.curvatures))
+      stop("Curvature selection unavailable; set diff.curvatures explicitly.", call. = FALSE)
   }
 
-  if(verbose) message("Estimated variance proxy for cross-fitting folds:",
-                          round(sigma.sq.fold1*(scale.Y^2),3),
-                          round(sigma.sq.fold2*(scale.Y^2),3))
+  # separate cubics with different curvatures, shared x^2 and x^3 terms otherwise; its fit on each fold gives
+  # the bound and variance for the other fold and the residuals for this fold
+  xs = as.vector(X.scaled) - threshold
+  model = if(diff.curvatures) 3 else 1
+  fit1 = half_fit(Y.scaled[fold1.idx], xs[fold1.idx], diff.curvatures, clusters[fold1.idx])
+  fit2 = half_fit(Y.scaled[fold2.idx], xs[fold2.idx], diff.curvatures, clusters[fold2.idx])
+  if(is.null(Lipschitz.constant)){
+    B.side.fold1 = fit2$B.side; B.side.fold2 = fit1$B.side
+  } else {
+    B.side.fold1 = B.side.fold2 = rep(Lipschitz.constant * (max.window^3) / scale.Y, 2)
+  }
+  resid = hat = numeric(n)
+  resid[fold1.idx] = fit1$resid; hat[fold1.idx] = fit1$hat
+  resid[fold2.idx] = fit2$resid; hat[fold2.idx] = fit2$hat
+  if(is.null(sigma.sq)){
+    sigma.sq.fold1 = fit2$sigma.sq; sigma.sq.fold2 = fit1$sigma.sq
+  } else {
+    sigma.sq.fold1 = sigma.sq.fold2 = sigma.sq/scale.Y^2
+  }
+
+  # the larger of the two sides' bounds
+  B.fold1 = rep(max(B.side.fold1), 2)
+  B.fold2 = rep(max(B.side.fold2), 2)
+
+  if(verbose) message("Estimated Lipschitz constant for curvature for cross-fitting folds:",
+                          round(B.fold1*scale.Y/(max.window^3),3),
+                          round(B.fold2*scale.Y/(max.window^3),3)) # Adjusted for scaling
 
   if(is.null(spline.df)) spline.df = 40
 
-  # Keep pilot calibration and its accepted split; add outside observations only
-  # for optimization. Existing clusters retain their pilot-fold assignment.
-  optimization.scale = max(cubic.regr.window, max(abs(X.orig - threshold)))
-  if(length(eff.indices) < length(Y.orig)){
-    full.ids = if(is.null(clusters.orig)) seq_along(Y.orig) else match(clusters.orig, unique(clusters.orig))
-    full.folds = folds[match(full.ids, full.ids[eff.indices])]
-    outside = which(is.na(full.folds))
-    new.ids = unique(full.ids[outside])
-    new.folds = withr::with_seed(seed, sample(rep(1:2, length.out = length(new.ids))))
-    full.folds[outside] = new.folds[match(full.ids[outside], new.ids)]
-    X = X.orig; Y = Y.orig; W = as.integer(X >= threshold); clusters = clusters.orig
-    n = length(Y); eff.indices = seq_len(n)
-    folds = full.folds; fold1.idx = which(folds != 1); fold2.idx = which(folds == 1)
-  }
-  Y.scaled = Y / scale.Y
-  X.scaled = matrix(threshold + (X - threshold) / optimization.scale, ncol = 1)
-  bin.width = bin.width / optimization.scale
+  out_train = plrd.optim(Y = Y.scaled[fold1.idx],
+                         X = X.scaled[fold1.idx],
+                         threshold = threshold,
+                         Lipschitz.constant = B.fold1,
+                         sigma.sq = sigma.sq.fold1,
+                         diff.curvatures = diff.curvatures,
+                         alpha = alpha,
+                         bin.width = bin.width,
+                         num.bucket = num.bucket,
+                         use.spline = use.spline,
+                         spline.df = spline.df,
+                         use.homoskedastic.variance = use.homoskedastic.variance,
+                         verbose = verbose, clusters = clusters[fold1.idx], rho = rho)
 
-  fit_fold = function(idx, bound, variance) {
-    plrd.optim(Y = Y.scaled[idx],
-               X = X.scaled[idx], W = W[idx],
-               threshold = threshold,
-               Lipschitz.constant = bound * (optimization.scale / cubic.regr.window)^3,
-               sigma.sq = variance,
-               diff.curvatures = diff.curvatures,
-               alpha = alpha,
-               bin.width = bin.width,
-               num.bucket = num.bucket,
-               use.spline = use.spline,
-               spline.df = spline.df,
-               use.homoskedastic.variance = use.homoskedastic.variance,
-               verbose = verbose, clusters = clusters[idx], rho = rho)
-  }
-  out_train = fit_fold(fold1.idx, B.fold1, sigma.sq.fold1)
-  out_test = fit_fold(fold2.idx, B.fold2, sigma.sq.fold2)
+  out_test = plrd.optim(Y = Y.scaled[fold2.idx],
+                        X = X.scaled[fold2.idx],
+                        threshold = threshold,
+                        Lipschitz.constant = B.fold2,
+                        sigma.sq = sigma.sq.fold2,
+                        diff.curvatures = diff.curvatures,
+                        alpha = alpha,
+                        bin.width = bin.width,
+                        num.bucket = num.bucket,
+                        use.spline = use.spline,
+                        spline.df = spline.df,
+                        use.homoskedastic.variance = use.homoskedastic.variance,
+                        verbose = verbose, clusters = clusters[fold2.idx], rho = rho)
 
   tau.hat = (out_train$tau.hat + out_test$tau.hat)/2 * scale.Y
   max.bias = (out_train$max.bias + out_test$max.bias)/2 * scale.Y
-  Lipschitz.constant = ((B.fold1+B.fold2)/2) * scale.Y / (cubic.regr.window^3)
+  Lipschitz.constant = ((B.fold1+B.fold2)/2) * scale.Y / (max.window^3)
+  if(length(unique(Lipschitz.constant)) == 1) Lipschitz.constant = Lipschitz.constant[1]
   gamma = rep(0, n)
   gamma[fold2.idx] = out_test$gamma/2; gamma[fold1.idx] = out_train$gamma/2
   sigma.sq = (sigma.sq.fold2 + sigma.sq.fold1)/2 * (scale.Y^2)
   if (use.homoskedastic.variance) {
     se.hat.tau = sqrt(sum(gamma^2 * sigma.sq))
+  } else if (is.null(clusters)) {
+    # HC3 standard error with residuals and leverages from each fold's own polynomial fits
+    se.hat.tau = sqrt(sum(gamma^2 * (scale.Y * resid)^2/(1 - hat)^2))
   } else {
-    regr.df = data.frame(X = X.scaled - threshold, W = W, Y = Y.scaled, gamma.sq = gamma^2)
-    regr.df = regr.df[regr.df$gamma.sq != 0, ]
-    Y.fit = stats::lm(Y ~ X * W, data = regr.df, weights = regr.df$gamma.sq)
-    self.influence = stats::lm.influence(Y.fit)$hat
-    Y.resid.sq = (regr.df$Y - stats::predict(Y.fit))^2
-    se.hat.tau = sqrt(sum(Y.resid.sq * regr.df$gamma.sq/(1 - self.influence)^2)) * scale.Y
-    if (!is.null(clusters)) {
-      score = gamma[gamma^2 != 0] * stats::residuals(Y.fit)
-      se.hat.tau = sqrt(sum(rowsum(score, clusters[gamma^2 != 0])^2)) * scale.Y
-    }
+    se.hat.tau = sqrt(sum(rowsum(gamma * scale.Y * resid, clusters)^2))
   }
 
   tau.plusminus = get.plusminus(max.bias, se.hat.tau, alpha)
   gamma.fun.0 = rbind(out_train$gamma.fun.0, out_test$gamma.fun.0)
   gamma.fun.1 = rbind(out_train$gamma.fun.1, out_test$gamma.fun.1)
-  gamma.fun.0[[1]] = (gamma.fun.0[[1]] - threshold)*optimization.scale+threshold
-  gamma.fun.1[[1]] = (gamma.fun.1[[1]] - threshold)*optimization.scale+threshold
+  gamma.fun.0[[1]] = (gamma.fun.0[[1]] - threshold)*max.window+threshold
+  gamma.fun.1[[1]] = (gamma.fun.1[[1]] - threshold)*max.window+threshold
 
   rel.bias <- max.bias / se.hat.tau
   z.obs    <- abs(tau.hat) / se.hat.tau
@@ -323,12 +278,18 @@ plrd <- function (Y, X, threshold, W = NULL,
              gamma.fun.0 = gamma.fun.0,
              gamma.fun.1 = gamma.fun.1,
              Lipschitz.constant = Lipschitz.constant,
-             cubic.regr.window = cubic.regr.window,
+             max.window = max.window,
+             window = window,
+             n.window = n,
              threshold = threshold,
              Y = Y.orig,
              X = X.orig,
              W = as.integer(X.orig>=threshold),
-             diff.curvatures = diff.curvatures
+             diff.curvatures = diff.curvatures,
+             pretest.pvalue = pretest.pvalue,
+             spline.pvalue = spline.pvalue,
+             model = model,
+             sigma.sq = sigma.sq
   )
   if (!is.null(clusters.orig)) {
     ret$clusters = clusters.orig
@@ -445,6 +406,10 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
                             dims = c(length(starts), num.bucket))
 
   D3 = D3 %*% basis.mat # If f = basis.mat %*% coef, then D3 %*% coef gives the third derivatives
+
+  # Third-derivative bound for each kept difference: left side, right side, or the larger across the threshold
+  B.side = rep_len(Lipschitz.constant, 2)
+  B.row = ifelse(xx.centered[starts + 3L] < 0, B.side[1], ifelse(xx.centered[starts] >= 0, B.side[2], max(B.side)))
   selector.0 = selector.0 %*% basis.mat # Required for the G.i's before the threshold
   selector.1 = selector.1 %*% basis.mat # Required for the G.i's after the threshold
   centering.matrix = centering.matrix %*% basis.mat # Required for f(c) = f'(c) = f''(c) = 0
@@ -468,7 +433,7 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
                     1/2,
                     rep(0, num.lambda - 1 + num.df))
 
-  Dmat = Matrix::Diagonal(num.params, Dmat.diagonal + 1e-6)
+  Dmat = Matrix::Diagonal(num.params, Dmat.diagonal + 1e-5)
   if (!is.null(clusters)) {
     K = num.realized.0 + num.realized.1
     M = cbind(Matrix::Diagonal(x = 1 - W) %*% Matrix::t(bucket.map[realized.idx.0, , drop = FALSE]),
@@ -478,7 +443,7 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
     PM = (M - Z %*% (Matrix::Diagonal(x = shrink) %*% Matrix::crossprod(Z, M))) /
          (sigma.sq * (1 - rho))
     Dmat = Matrix::bdiag(Matrix::crossprod(M, PM)/2,
-                        Matrix::Diagonal(x = Dmat.diagonal[-seq_len(K)])) + Matrix::Diagonal(num.params, 1e-6)
+                        Matrix::Diagonal(x = Dmat.diagonal[-seq_len(K)])) + Matrix::Diagonal(num.params, 1e-5)
   }
 
   dvec = c(rep(0, num.realized.0 + num.realized.1 + 1), 1, -1, rep(0, num.lambda - 3 + num.df))
@@ -510,7 +475,7 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
         centering.matrix
   ), # 3 equality constraints to ensure f''(c) = f'(c) = f(c) = 0
   cbind(Matrix::Matrix(0, 2 * nrow(D3), num.realized.0 + num.realized.1),
-        bin.width^3*Lipschitz.constant,
+        matrix(bin.width^3*c(B.row, B.row), ncol = 1),
         matrix(0, 2 * nrow(D3), num.lambda - 1),
         rbind(D3, -D3)
   ) # constraints for third derivative: h^3 B (lambda.1/B) + D3 * f ≥ 0 and h^3 B (lambda.1/B) - D3 * f ≥ 0
@@ -528,12 +493,14 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
   constraint.norm = sqrt(Matrix::rowSums(Amat^2))
   Amat = Matrix::Diagonal(x = 1/constraint.norm) %*% Amat
   bvec = bvec/constraint.norm
-  soln = quadprog::solve.QP(Dmat,
+  s = 1/max(Matrix::diag(Dmat))
+  soln = quadprog::solve.QP(Dmat * s,
                             -dvec, Matrix::t(Amat), bvec, meq = meq)
+  soln$solution = soln$solution * s
 
   gamma.0[realized.idx.0] = -soln$solution[1:num.realized.0]/sigma.sq/2
   gamma.1[realized.idx.1] = -soln$solution[num.realized.0 + 1:num.realized.1]/sigma.sq/2
-  t.hat = soln$solution[num.realized.0 + num.realized.1 + 1]/(2 * Lipschitz.constant) # the solution is lambda.1/B, hence solution/2B gives t.hat
+  t.hat = soln$solution[num.realized.0 + num.realized.1 + 1]/(2 * max(B.side)) # the solution is lambda.1/B, hence solution/2B gives t.hat
 
   # Final gamma using on gamma.0 and gamma.1
   gamma = rep(0, length(W))
@@ -550,7 +517,7 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
   }
 
   # Calculating max.bias and other statistics
-  max.bias = Lipschitz.constant * t.hat
+  max.bias = max(B.side) * t.hat
   tau.hat = sum(gamma * Y)
 
   # Creating the list to return

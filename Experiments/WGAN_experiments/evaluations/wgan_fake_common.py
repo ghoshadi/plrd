@@ -208,7 +208,7 @@ DATASET_CONFIGS = {
     "Mats_math": WGANConfig(batch_size=2048, g_lr=1e-4, c_lr=2e-4, epochs=1001, print_every=100),
     "Oreopoulos": WGANConfig(batch_size=2048, g_lr=4e-5, c_lr=8e-5, epochs=2501, print_every=200),
     "Akhtari_4th_grade": WGANConfig(batch_size=1024, g_lr=2e-5, c_lr=5e-5, epochs=3001, print_every=100),
-    "Akhtari_8th_grade": WGANConfig(batch_size=128, g_lr=2e-5, c_lr=5e-5, noise=4, dropout=0.0, critic_steps=10,
+    "Akhtari_8th_grade": WGANConfig(batch_size=128, g_lr=2e-5, c_lr=5e-5, noise=5, dropout=0.1, critic_steps=10,
                                     gp_factor=5, epochs=3001, print_every=100),
     "Akhtari_teacher": WGANConfig(batch_size=2048, g_lr=3e-5, c_lr=3e-5, critic_hidden=(256, 256, 256),
                                   generator_hidden=(256, 256, 256), noise=5, dropout=0.0, gp_factor=4,

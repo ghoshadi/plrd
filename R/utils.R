@@ -10,7 +10,7 @@ cluster_vcov <- function(X, r, clusters, bread = chol2inv(qr.R(qr(X)))) {
 cubic_coefficient <- function(fit, clusters = NULL) {
   if(!is.null(clusters) && fit$rank < length(stats::coef(fit)))
     stop("Insufficient running-variable support for a clustered cubic fit; ",
-         "change seed/cubic.regr.window or supply Lipschitz.constant and diff.curvatures.", call. = FALSE)
+         "change seed/max.window or supply Lipschitz.constant and diff.curvatures.", call. = FALSE)
   s = summary(fit)$coeff["I(xc^3)", 1:2]
   if(!is.null(clusters)) {
     X = stats::model.matrix(fit)
@@ -66,28 +66,34 @@ get.Lipschitz.constant <- function(y, x, threshold,
   max(B, eps)
 }
 
-# Test the quadratic shift in a common cubic with unrestricted jump and slope.
-pretest_for_diff_curv <- function(y, xc, signif.curvature, clusters = NULL){
-  W = as.numeric(xc >= 0)
-  xc = xc/max(abs(xc))
-  X = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3)
-  fit = qr(X)
-  if(fit$rank < ncol(X) || length(y) <= ncol(X))
-    stop("Insufficient running-variable support for the curvature F-test; set diff.curvatures explicitly.", call. = FALSE)
-  b = qr.coef(fit, y)
-  r = qr.resid(fit, y)
-  h = rowSums(qr.Q(fit)^2)
-  if(is.null(clusters) && any(1 - h < 1e-10))
-    stop("Unit leverage in the curvature F-test; set diff.curvatures explicitly.", call. = FALSE)
-  bread = chol2inv(qr.R(fit))
-  V = if(is.null(clusters)) bread %*% crossprod(X * (r/(1 - h))) %*% bread else
-    cluster_vcov(X, r, clusters, bread)
-  if(!is.finite(V[6, 6]) || V[6, 6] <= 0)
-    stop("Insufficient variation for the curvature F-test; set diff.curvatures explicitly.", call. = FALSE)
-  df = if(is.null(clusters)) length(y) - ncol(X) else length(unique(clusters)) - 1
-  pvalue = stats::pf(b[6]^2/V[6, 6], 1, df, lower.tail = FALSE)
-  different = isTRUE(pvalue <= signif.curvature)
-  list(diff.curvatures = different)
+# Fits a separate cubic on each side if diff.curvatures, otherwise a cubic with one x^2 and one x^3 term and a
+# separate intercept and slope per side. Returns the third-derivative bound per side (|fitted third derivative| + z HC3
+# se), residuals, leverages and residual variance.
+half_fit <- function(y, xc, diff.curvatures, clusters = NULL, alpha.B = 0.05){
+  w = as.numeric(xc >= 0)
+  z = stats::qnorm(1 - alpha.B/2)
+  eps = stats::sd(y)/(100*(stats::sd(xc)^3))
+  formula = if(diff.curvatures) y ~ w * (1 + xc + I(xc^2) + I(xc^3)) else y ~ w * (1 + xc) + I(xc^2) + I(xc^3)
+  fit = stats::lm(formula, data = data.frame(y = y, xc = xc, w = w))
+  if(anyNA(stats::coef(fit)) || fit$rank < length(stats::coef(fit)))
+    stop("Too few distinct running-variable values on one side of a cross-fitting fold for the cubic fit; ",
+         "try another seed or a wider max.window.", call. = FALSE)
+  b = stats::coef(fit)
+  resid = stats::residuals(fit)
+  hat = stats::hatvalues(fit)
+  if(is.null(clusters) && any(1 - hat < 1e-10))
+    stop("Unit leverage in a cubic fit; supply max.window.", call. = FALSE)
+  X = stats::model.matrix(fit)
+  # HC3 (or clustered) covariance of the coefficients
+  V = if(is.null(clusters)) crossprod((X * (resid/(1 - hat))) %*% chol2inv(qr.R(qr(X)))) else cluster_vcov(X, resid, clusters)
+  # third derivative on each side as a contrast of the coefficients
+  contrast = function(terms){
+    a = stats::setNames(numeric(length(b)), names(b)); a[terms] = 6
+    abs(sum(a * b)) + z * sqrt(drop(crossprod(a, V %*% a)))
+  }
+  B.side = if(diff.curvatures) c(contrast("I(xc^3)"), contrast(c("I(xc^3)", "w:I(xc^3)"))) else rep(contrast("I(xc^3)"), 2)
+  list(B.side = pmax(B.side, eps), resid = unname(resid), hat = unname(hat),
+       sigma.sq = sum(resid^2)/(length(y) - length(b)))
 }
 
 #' Extract plrd coefficient
@@ -434,7 +440,7 @@ plot.plrd = function(x,
   xx_left = xx_right = yy_left = yy_right = numeric(0)
   if (type != "weights") {
     # Only fit the outcome spline when its curves will be drawn.
-    in.window = abs(x$X - threshold) <= x$cubic.regr.window
+    in.window = abs(x$X - threshold) <= x$max.window
     fit = fit_constrained_spline(
       y = (x$Y - x$tau.hat * ge.threshold)[in.window],
       x = (x$X - threshold)[in.window],
@@ -665,4 +671,27 @@ IK_bandwidth <- function(Y, X, threshold,
     bandwidth = unname(h.opt),
     weights = weights / sum(weights)
   )
+}
+
+# HC3 F-test of the treated-side x^2 term in y ~ w * (1 + xc + xc^2) + xc^3.
+cubic_pretest <- function(y, xc, signif.curvature, clusters = NULL){
+  W = as.numeric(xc >= 0)
+  xc = xc/max(abs(xc))
+  X = cbind(1, W, xc, W * xc, xc^2, W * xc^2, xc^3)
+  fit = qr(X)
+  if(fit$rank < ncol(X) || length(y) <= ncol(X))
+    stop("Insufficient running-variable support for the curvature F-test; set diff.curvatures explicitly.", call. = FALSE)
+  b = qr.coef(fit, y)
+  r = qr.resid(fit, y)
+  h = rowSums(qr.Q(fit)^2)
+  if(is.null(clusters) && any(1 - h < 1e-10))
+    stop("Unit leverage in the curvature F-test; set diff.curvatures explicitly.", call. = FALSE)
+  bread = chol2inv(qr.R(fit))
+  V = if(is.null(clusters)) bread %*% crossprod(X * (r/(1 - h))) %*% bread else
+    cluster_vcov(X, r, clusters, bread)
+  if(!is.finite(V[6, 6]) || V[6, 6] <= 0)
+    stop("Insufficient variation for the curvature F-test; set diff.curvatures explicitly.", call. = FALSE)
+  df = if(is.null(clusters)) length(y) - ncol(X) else length(unique(clusters)) - 1
+  pvalue = stats::pf(b[6]^2/V[6, 6], 1, df, lower.tail = FALSE)
+  list(diff.curvatures = isTRUE(pvalue <= signif.curvature), p.value = pvalue)
 }

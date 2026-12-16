@@ -50,7 +50,7 @@ test_that("cluster optimization improves its working variance plus squared bias"
 
 test_that("cross-fitting keeps clusters together and leaves RNG unchanged", {
   args = cluster_example()
-  args$cubic.regr.window = max(abs(args$X - args$threshold))
+  args$max.window = max(abs(args$X - args$threshold))
   original.optim = plrd.optim
   seen = list()
   recording.env = new.env(parent = environment(plrd))
@@ -71,14 +71,19 @@ test_that("cross-fitting keeps clusters together and leaves RNG unchanged", {
   expect_identical(do.call(plrd, args)$gamma, fit$gamma)
 })
 
-test_that("the clustered SE equals the full block sandwich", {
+test_that("the clustered SE is the cluster sandwich of each fold's cubic-fit residuals", {
   args = cluster_example()
   fit = do.call(plrd, args)
-  keep = fit$gamma != 0
-  Y = args$Y; X = args$X; W = as.numeric(X >= 0)
-  residual = stats::residuals(stats::lm(Y ~ X*W, weights = fit$gamma^2, subset = keep))
-  block = outer(args$clusters[keep], args$clusters[keep], `==`) * tcrossprod(residual)
-  variance = drop(crossprod(fit$gamma[keep], block %*% fit$gamma[keep]))
+  inside = abs(args$X - args$threshold) <= fit$window[1]
+  y = args$Y[inside]; xc = args$X[inside] - args$threshold; groups = args$clusters[inside]
+  scale.Y = diff(range(y))
+  folds = withr::with_seed(42, sample(rep(1:2, length.out = length(unique(groups)))))[match(groups, unique(groups))]
+  residual = numeric(length(y))
+  for (k in 1:2) {
+    idx = which(folds == k)
+    residual[idx] = scale.Y * half_fit(y[idx]/scale.Y, xc[idx]/fit$max.window, fit$diff.curvatures, groups[idx])$resid
+  }
+  variance = sum(rowsum(fit$gamma[inside] * residual, groups)^2)
   expect_equal(fit$sampling.se^2, variance, tolerance = 1e-10)
   expect_equal(fit$tau.plusminus, get.plusminus(fit$max.bias, fit$sampling.se, fit$alpha))
   expect_equal(fit$ci.lower, fit$tau.hat - fit$tau.plusminus)
@@ -86,14 +91,17 @@ test_that("the clustered SE equals the full block sandwich", {
   expect_equal(fit$tau.hat, sum(fit$gamma * args$Y))
 })
 
-test_that("cluster labels and full-sample weights preserve alignment", {
+test_that("cluster labels and window filtering preserve alignment", {
   args = cluster_example()
-  args$cubic.regr.window = .65
+  args$max.window = .65
   windowed = do.call(plrd, args)
-  inside = abs(args$X) <= args$cubic.regr.window
-  expect_length(windowed$gamma, length(args$Y))
-  expect_true(any(windowed$gamma[!inside] != 0))
-  expect_equal(windowed$tau.hat, sum(windowed$gamma * args$Y))
+  inside = abs(args$X) <= args$max.window
+  smaller = args
+  for (name in c("Y", "X", "clusters")) smaller[[name]] = smaller[[name]][inside]
+  trimmed = do.call(plrd, smaller)
+  expect_equal(windowed$gamma[inside], trimmed$gamma)
+  expect_true(all(windowed$gamma[!inside] == 0))
+  expect_equal(windowed$sampling.se, trimmed$sampling.se)
   args$clusters = factor(paste0("group-", args$clusters), levels = paste0("group-", 80:1))
   relabeled = do.call(plrd, args)
   expect_equal(relabeled$gamma, windowed$gamma)
@@ -119,7 +127,7 @@ test_that("clustered fits preserve the existing scale conventions", {
 
 test_that("cluster validation rejects unsupported inputs", {
   args = cluster_example()
-  args$cubic.regr.window = max(abs(args$X - args$threshold))
+  args$max.window = max(abs(args$X - args$threshold))
   for (rho in list(-.1, 1, Inf, NA_real_, numeric(), c(.2, .5), "0.5")) {
     bad = args; bad$rho = rho
     expect_error(do.call(plrd, bad), "rho")

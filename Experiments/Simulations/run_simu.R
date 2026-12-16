@@ -1,6 +1,6 @@
 library(rdrobust) # version 4.1.3
 library(RDHonest) # version 1.0.3
-library(plrd) # version 0.0.2
+library(plrd) # version 0.0.3
 library(parallel)
 
 file.arg <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
