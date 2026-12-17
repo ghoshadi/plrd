@@ -483,8 +483,8 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
   Amat = Matrix::Diagonal(x = 1/constraint.norm) %*% Amat
   bvec = bvec/constraint.norm
   s = 1/max(Matrix::diag(Dmat))
-  soln = quadprog::solve.QP(Dmat * s,
-                            -dvec, Matrix::t(Amat), bvec, meq = meq)
+  soln = solve_qp_guarded(Dmat * s,
+                          -dvec, Matrix::t(Amat), bvec, meq = meq)
   soln$solution = soln$solution * s
 
   gamma.0[realized.idx.0] = -soln$solution[1:num.realized.0]/sigma.sq/2

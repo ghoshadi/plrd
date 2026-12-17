@@ -694,3 +694,39 @@ cubic_pretest <- function(y, xc, signif.curvature, clusters = NULL){
   pvalue = stats::pf(b[6]^2/V[6, 6], 1, df, lower.tail = FALSE)
   list(diff.curvatures = isTRUE(pvalue <= signif.curvature), p.value = pvalue)
 }
+
+# Evaluates f() in a forked process and returns its value, or NULL if it has not returned within timeout seconds
+# (the process is then killed). Without fork (Windows), evaluates f() directly.
+with_time_limit <- function(f, timeout) {
+  if (.Platform$OS.type != "unix") return(f())
+  job = parallel::mcparallel(f(), silent = TRUE)
+  res = parallel::mccollect(job, wait = FALSE, timeout = timeout)
+  if (is.null(res)) {
+    tools::pskill(job$pid, tools::SIGKILL)
+    suppressWarnings(parallel::mccollect(job, wait = TRUE))
+    return(NULL)
+  }
+  res = res[[1]]
+  if (inherits(res, "try-error")) stop(attr(res, "condition"))
+  res
+}
+
+# quadprog::solve.QP has no iteration limit and can cycle on ill-conditioned problems. The problem is solved as is,
+# with a time limit; if no solution is returned, the same problem is solved in rescaled variables x = S y with
+# S = diag(Dmat)^(-1/2) and unit-norm constraints.
+solve_qp_guarded <- function(Dmat, dvec, Amat, bvec, meq, timeout = 60) {
+  soln = with_time_limit(function() quadprog::solve.QP(Dmat, dvec, Amat, bvec, meq = meq), timeout)
+  if (!is.null(soln)) return(soln)
+  S = 1/sqrt(Matrix::diag(Dmat))
+  A = Matrix::Diagonal(x = S) %*% Amat
+  norm = sqrt(Matrix::colSums(A^2))
+  A = A %*% Matrix::Diagonal(x = 1/norm)
+  D = Matrix::Diagonal(x = S) %*% Dmat %*% Matrix::Diagonal(x = S)
+  soln = with_time_limit(function() quadprog::solve.QP(D, S * dvec, A, bvec/norm, meq = meq), timeout)
+  if (is.null(soln))
+    stop("The quadratic program did not converge within ", timeout, " seconds; try another seed.", call. = FALSE)
+  warning("quadprog::solve.QP did not return within ", timeout, " seconds; solved the problem in rescaled variables.",
+          call. = FALSE)
+  soln$solution = S * soln$solution
+  soln
+}
