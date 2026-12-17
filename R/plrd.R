@@ -179,8 +179,10 @@ plrd <- function (Y, X, threshold, W = NULL,
   # the bound and variance for the other fold and the residuals for this fold
   xs = as.vector(X.scaled) - threshold
   model = if(diff.curvatures) 3 else 1
-  fit1 = half_fit(Y.scaled[fold1.idx], xs[fold1.idx], diff.curvatures, clusters[fold1.idx])
-  fit2 = half_fit(Y.scaled[fold2.idx], xs[fold2.idx], diff.curvatures, clusters[fold2.idx])
+  # floor on the bound, from the full sample, in the units of the cubic fits
+  eps = (stats::sd(Y.orig)/scale.Y)/(100*(stats::sd(X.orig)/max.window)^3)
+  fit1 = half_fit(Y.scaled[fold1.idx], xs[fold1.idx], diff.curvatures, eps, clusters[fold1.idx])
+  fit2 = half_fit(Y.scaled[fold2.idx], xs[fold2.idx], diff.curvatures, eps, clusters[fold2.idx])
   if(is.null(Lipschitz.constant)){
     B.side.fold1 = fit2$B.side; B.side.fold2 = fit1$B.side
   } else {

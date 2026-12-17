@@ -81,7 +81,7 @@ test_that("the clustered SE is the cluster sandwich of each fold's cubic-fit res
   residual = numeric(length(y))
   for (k in 1:2) {
     idx = which(folds == k)
-    residual[idx] = scale.Y * half_fit(y[idx]/scale.Y, xc[idx]/fit$max.window, fit$diff.curvatures, groups[idx])$resid
+    residual[idx] = scale.Y * half_fit(y[idx]/scale.Y, xc[idx]/fit$max.window, fit$diff.curvatures, 0, groups[idx])$resid
   }
   variance = sum(rowsum(fit$gamma[inside] * residual, groups)^2)
   expect_equal(fit$sampling.se^2, variance, tolerance = 1e-10)

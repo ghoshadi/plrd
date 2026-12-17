@@ -68,11 +68,10 @@ get.Lipschitz.constant <- function(y, x, threshold,
 
 # Fits a separate cubic on each side if diff.curvatures, otherwise a cubic with one x^2 and one x^3 term and a
 # separate intercept and slope per side. Returns the third-derivative bound per side (|fitted third derivative| + z HC3
-# se), residuals, leverages and residual variance.
-half_fit <- function(y, xc, diff.curvatures, clusters = NULL, alpha.B = 0.05){
+# se, at least eps), residuals, leverages and residual variance.
+half_fit <- function(y, xc, diff.curvatures, eps, clusters = NULL, alpha.B = 0.05){
   w = as.numeric(xc >= 0)
   z = stats::qnorm(1 - alpha.B/2)
-  eps = stats::sd(y)/(100*(stats::sd(xc)^3))
   formula = if(diff.curvatures) y ~ w * (1 + xc + I(xc^2) + I(xc^3)) else y ~ w * (1 + xc) + I(xc^2) + I(xc^3)
   fit = stats::lm(formula, data = data.frame(y = y, xc = xc, w = w))
   if(anyNA(stats::coef(fit)) || fit$rank < length(stats::coef(fit)))
