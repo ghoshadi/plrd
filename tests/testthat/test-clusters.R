@@ -71,7 +71,7 @@ test_that("cross-fitting keeps clusters together and leaves RNG unchanged", {
   expect_identical(do.call(plrd, args)$gamma, fit$gamma)
 })
 
-test_that("the clustered SE is the cluster sandwich of each fold's cubic-fit residuals", {
+test_that("the clustered SE is the cluster sandwich of each fold's out-of-fold cubic-fit residuals", {
   args = cluster_example()
   fit = do.call(plrd, args)
   inside = abs(args$X - args$threshold) <= fit$window[1]
@@ -80,8 +80,9 @@ test_that("the clustered SE is the cluster sandwich of each fold's cubic-fit res
   folds = withr::with_seed(42, sample(rep(1:2, length.out = length(unique(groups)))))[match(groups, unique(groups))]
   residual = numeric(length(y))
   for (k in 1:2) {
-    idx = which(folds == k)
-    residual[idx] = scale.Y * half_fit(y[idx]/scale.Y, xc[idx]/fit$max.window, fit$diff.curvatures, 0, groups[idx])$resid
+    idx = which(folds == k); out = which(folds != k)
+    cubic = half_fit(y[out]/scale.Y, xc[out]/fit$max.window, fit$diff.curvatures, 0, groups[out])$fit
+    residual[idx] = y[idx] - scale.Y * stats::predict(cubic, newdata = data.frame(xc = xc[idx]/fit$max.window, w = as.numeric(xc[idx] >= 0)))
   }
   variance = sum(rowsum(fit$gamma[inside] * residual, groups)^2)
   expect_equal(fit$sampling.se^2, variance, tolerance = 1e-10)

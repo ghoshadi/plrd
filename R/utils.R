@@ -68,7 +68,7 @@ get.Lipschitz.constant <- function(y, x, threshold,
 
 # Fits a separate cubic on each side if diff.curvatures, otherwise a cubic with one x^2 and one x^3 term and a
 # separate intercept and slope per side. Returns the third-derivative bound per side (|fitted third derivative| + z HC3
-# se, at least eps), residuals, leverages and residual variance.
+# se, at least eps), residuals, leverages, residual variance and the fit.
 half_fit <- function(y, xc, diff.curvatures, eps, clusters = NULL, alpha.B = 0.05){
   w = as.numeric(xc >= 0)
   z = stats::qnorm(1 - alpha.B/2)
@@ -92,7 +92,7 @@ half_fit <- function(y, xc, diff.curvatures, eps, clusters = NULL, alpha.B = 0.0
   }
   B.side = if(diff.curvatures) c(contrast("I(xc^3)"), contrast(c("I(xc^3)", "w:I(xc^3)"))) else rep(contrast("I(xc^3)"), 2)
   list(B.side = pmax(B.side, eps), resid = unname(resid), hat = unname(hat),
-       sigma.sq = sum(resid^2)/(length(y) - length(b)))
+       sigma.sq = sum(resid^2)/(length(y) - length(b)), fit = fit)
 }
 
 #' Extract plrd coefficient

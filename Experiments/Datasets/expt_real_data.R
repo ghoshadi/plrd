@@ -1,6 +1,6 @@
 library(rdrobust) # version 4.1.3
 library(RDHonest) # version 1.0.3
-library(plrd) # version 0.0.3
+library(plrd) # version 0.1.0
 
 file.arg <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
 here <- if (length(file.arg) > 0) dirname(normalizePath(file.arg)) else getwd()
@@ -23,8 +23,6 @@ fit <- function(file, sign) {
   pl <- plrd(d$y, d$x, threshold = 0)
   data.frame(conventional_estimate = sign * mean(ci("Conventional")),
              conventional_half_width = diff(ci("Conventional")) / 2,
-             bias_corrected_estimate = sign * mean(ci("Bias-Corrected")),
-             bias_corrected_half_width = diff(ci("Bias-Corrected")) / 2,
              rdrobust_estimate = sign * mean(ci("Robust")),
              rdrobust_half_width = diff(ci("Robust")) / 2,
              RDHonest_estimate = sign * hon$estimate,

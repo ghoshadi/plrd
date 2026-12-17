@@ -91,7 +91,7 @@ under a partially linear model as proposed by Ghosh, Imbens and Wager (2025).
 With clusters, cross-fitting keeps whole clusters together. Weights use the
 working covariance sigma.sq * ((1 - rho) * I + rho * Z * t(Z)), where Z is the
 cluster membership matrix. The reported sampling standard error instead uses
-the cluster sandwich based on signed, unadjusted regression residual scores
+the cluster sandwich based on signed out-of-fold residual scores
 (CR0), so rho is a tuning parameter rather than an inference assumption.
 This is inference for many independent clusters; no few-cluster adjustment
 is made. At least two clusters must remain after max.window filtering, and

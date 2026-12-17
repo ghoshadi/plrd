@@ -1,4 +1,4 @@
-methods.main <- c("conventional", "bias_corrected", "rdrobust", "RDHonest", "plrd")
+methods.main <- c("conventional", "rdrobust", "RDHonest", "plrd")
 methods.ablation <- c("alt_a", "alt_b", "alt_c", "alt_d", "plrd")
 methods <- union(methods.main, methods.ablation)
 
@@ -23,7 +23,6 @@ fit_methods <- function(d, seed) {
   }
   res <- list(
     conventional = ci(rd1, 1),
-    bias_corrected = ci(rd1, 2),
     rdrobust = ci(rd1, 3),
     RDHonest = fit(function() {
       h <- RDHonest(y ~ x, data = d)$coefficients

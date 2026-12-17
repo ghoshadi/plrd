@@ -41,7 +41,7 @@
 #' With clusters, cross-fitting keeps whole clusters together. Weights use the
 #' working covariance sigma.sq * ((1 - rho) * I + rho * Z * t(Z)), where Z is the
 #' cluster membership matrix. The reported sampling standard error instead uses
-#' the cluster sandwich based on signed, unadjusted regression residual scores
+#' the cluster sandwich based on signed out-of-fold residual scores
 #' (CR0), so rho is a tuning parameter rather than an inference assumption.
 #' This is inference for many independent clusters; no few-cluster adjustment
 #' is made. At least two clusters must remain after max.window filtering, and
@@ -145,12 +145,22 @@ plrd <- function (Y, X, threshold, W = NULL,
   num.clusters = max(cluster.id)
   if (!is.null(clusters) && num.clusters < 2L) stop("At least two clusters must remain in max.window.")
 
-  # one random split into two folds
-  folds = withr::with_seed(seed = seed, sample(rep(1:2, length.out = num.clusters)))[cluster.id]
-  fold2.idx <- which(folds == 1)
-  fold1.idx <- which(folds != 1)
+  # five folds for the spline pre-test: of the window and, when the test runs on the full sample, separately of the
+  # clusters entirely outside it
+  folds5 = withr::with_seed(seed = seed, sample(rep(1:5, length.out = num.clusters)))[cluster.id]
+  full.ids = if (is.null(clusters.orig)) seq_along(Y.orig) else match(clusters.orig, unique(clusters.orig))
+  folds.full = folds5[match(full.ids, full.ids[eff.indices])]
+  outside = which(is.na(folds.full))
+  if (length(outside)) {
+    new.ids = unique(full.ids[outside])
+    folds.full[outside] = withr::with_seed(seed = seed, sample(rep(1:5, length.out = length(new.ids))))[match(full.ids[outside], new.ids)]
+  }
+  # one random split of the window into two folds for cross-fitting
+  K = 2
+  folds = withr::with_seed(seed = seed, sample(rep(1:K, length.out = num.clusters)))[cluster.id]
+  fold.idx = lapply(1:K, function(k) which(folds == k))
   if (!is.null(clusters)) {
-    for (idx in list(fold1.idx, fold2.idx)) {
+    for (idx in fold.idx) {
       support = vapply(0:1, function(w) length(unique(X[idx][W[idx] == w])), integer(1))
       if (any(support < 3L)) stop("Each fold needs three distinct X values on each side; try another seed or max.window.")
     }
@@ -165,8 +175,8 @@ plrd <- function (Y, X, threshold, W = NULL,
     if(isTRUE(cubic$diff.curvatures)) {
       diff.curvatures = TRUE
     } else {
-      spline = tryCatch(if(user.window) pretest_for_diff_curv_spline(Y, df$Xc, signif.curvature, seed, clusters) else
-                          pretest_for_diff_curv_spline(Y.orig, X.orig - threshold, signif.curvature, seed, clusters.orig),
+      spline = tryCatch(if(user.window) pretest_for_diff_curv_spline(Y, df$Xc, signif.curvature, seed, clusters, folds5) else
+                          pretest_for_diff_curv_spline(Y.orig, X.orig - threshold, signif.curvature, seed, clusters.orig, folds.full),
                         error = function(e) NULL)
       if(!is.null(spline)) spline.pvalue = spline$p.value
       diff.curvatures = (if(is.null(spline)) NA else spline$diff.curvatures) | (if(is.null(cubic)) NA else cubic$diff.curvatures)
@@ -175,43 +185,34 @@ plrd <- function (Y, X, threshold, W = NULL,
       stop("Curvature selection unavailable; set diff.curvatures explicitly.", call. = FALSE)
   }
 
-  # separate cubics with different curvatures, shared x^2 and x^3 terms otherwise; its fit on each fold gives
-  # the bound and variance for the other fold and the residuals for this fold
+  # separate cubics with different curvatures, shared x^2 and x^3 terms otherwise; its fit on the other fold gives
+  # the bound, the variance and, by prediction, the residuals for each fold
   xs = as.vector(X.scaled) - threshold
   model = if(diff.curvatures) 3 else 1
   # floor on the bound, from the full sample, in the units of the cubic fits
   eps = (stats::sd(Y.orig)/scale.Y)/(100*(stats::sd(X.orig)/max.window)^3)
-  fit1 = half_fit(Y.scaled[fold1.idx], xs[fold1.idx], diff.curvatures, eps, clusters[fold1.idx])
-  fit2 = half_fit(Y.scaled[fold2.idx], xs[fold2.idx], diff.curvatures, eps, clusters[fold2.idx])
-  if(is.null(Lipschitz.constant)){
-    B.side.fold1 = fit2$B.side; B.side.fold2 = fit1$B.side
-  } else {
-    B.side.fold1 = B.side.fold2 = rep(Lipschitz.constant * (max.window^3) / scale.Y, 2)
+  resid = numeric(n)
+  B.fold = sigma.sq.fold = vector("list", K)
+  for (k in 1:K) {
+    idx = fold.idx[[k]]; out = setdiff(seq_len(n), idx)
+    oof = half_fit(Y.scaled[out], xs[out], diff.curvatures, eps, clusters[out])
+    resid[idx] = Y.scaled[idx] - stats::predict(oof$fit, newdata = data.frame(xc = xs[idx], w = as.numeric(xs[idx] >= 0)))
+    B.side = if(is.null(Lipschitz.constant)) oof$B.side else rep(Lipschitz.constant * (max.window^3) / scale.Y, 2)
+    # the larger of the two sides' bounds
+    B.fold[[k]] = rep(max(B.side), 2)
+    sigma.sq.fold[[k]] = if(is.null(sigma.sq)) oof$sigma.sq else sigma.sq/scale.Y^2
   }
-  resid = hat = numeric(n)
-  resid[fold1.idx] = fit1$resid; hat[fold1.idx] = fit1$hat
-  resid[fold2.idx] = fit2$resid; hat[fold2.idx] = fit2$hat
-  if(is.null(sigma.sq)){
-    sigma.sq.fold1 = fit2$sigma.sq; sigma.sq.fold2 = fit1$sigma.sq
-  } else {
-    sigma.sq.fold1 = sigma.sq.fold2 = sigma.sq/scale.Y^2
-  }
-
-  # the larger of the two sides' bounds
-  B.fold1 = rep(max(B.side.fold1), 2)
-  B.fold2 = rep(max(B.side.fold2), 2)
 
   if(verbose) message("Estimated Lipschitz constant for curvature for cross-fitting folds:",
-                          round(B.fold1*scale.Y/(max.window^3),3),
-                          round(B.fold2*scale.Y/(max.window^3),3)) # Adjusted for scaling
+                          paste(round(sapply(B.fold, `[`, 1)*scale.Y/(max.window^3),3), collapse = " ")) # Adjusted for scaling
 
   if(is.null(spline.df)) spline.df = 40
 
-  out_train = plrd.optim(Y = Y.scaled[fold1.idx],
-                         X = X.scaled[fold1.idx],
+  outs = lapply(1:K, function(k) plrd.optim(Y = Y.scaled[fold.idx[[k]]],
+                         X = X.scaled[fold.idx[[k]]],
                          threshold = threshold,
-                         Lipschitz.constant = B.fold1,
-                         sigma.sq = sigma.sq.fold1,
+                         Lipschitz.constant = B.fold[[k]],
+                         sigma.sq = sigma.sq.fold[[k]],
                          diff.curvatures = diff.curvatures,
                          alpha = alpha,
                          bin.width = bin.width,
@@ -219,41 +220,27 @@ plrd <- function (Y, X, threshold, W = NULL,
                          use.spline = use.spline,
                          spline.df = spline.df,
                          use.homoskedastic.variance = use.homoskedastic.variance,
-                         verbose = verbose, clusters = clusters[fold1.idx], rho = rho)
+                         verbose = verbose, clusters = clusters[fold.idx[[k]]], rho = rho))
 
-  out_test = plrd.optim(Y = Y.scaled[fold2.idx],
-                        X = X.scaled[fold2.idx],
-                        threshold = threshold,
-                        Lipschitz.constant = B.fold2,
-                        sigma.sq = sigma.sq.fold2,
-                        diff.curvatures = diff.curvatures,
-                        alpha = alpha,
-                        bin.width = bin.width,
-                        num.bucket = num.bucket,
-                        use.spline = use.spline,
-                        spline.df = spline.df,
-                        use.homoskedastic.variance = use.homoskedastic.variance,
-                        verbose = verbose, clusters = clusters[fold2.idx], rho = rho)
-
-  tau.hat = (out_train$tau.hat + out_test$tau.hat)/2 * scale.Y
-  max.bias = (out_train$max.bias + out_test$max.bias)/2 * scale.Y
-  Lipschitz.constant = ((B.fold1+B.fold2)/2) * scale.Y / (max.window^3)
+  tau.hat = mean(sapply(outs, `[[`, "tau.hat")) * scale.Y
+  max.bias = mean(sapply(outs, `[[`, "max.bias")) * scale.Y
+  Lipschitz.constant = Reduce(`+`, B.fold)/K * scale.Y / (max.window^3)
   if(length(unique(Lipschitz.constant)) == 1) Lipschitz.constant = Lipschitz.constant[1]
   gamma = rep(0, n)
-  gamma[fold2.idx] = out_test$gamma/2; gamma[fold1.idx] = out_train$gamma/2
-  sigma.sq = (sigma.sq.fold2 + sigma.sq.fold1)/2 * (scale.Y^2)
+  for (k in 1:K) gamma[fold.idx[[k]]] = outs[[k]]$gamma/K
+  sigma.sq = mean(unlist(sigma.sq.fold)) * (scale.Y^2)
   if (use.homoskedastic.variance) {
     se.hat.tau = sqrt(sum(gamma^2 * sigma.sq))
   } else if (is.null(clusters)) {
-    # HC3 standard error with residuals and leverages from each fold's own polynomial fits
-    se.hat.tau = sqrt(sum(gamma^2 * (scale.Y * resid)^2/(1 - hat)^2))
+    # standard error with each fold's residuals predicted from the cubic fit on the other fold
+    se.hat.tau = sqrt(sum(gamma^2 * (scale.Y * resid)^2))
   } else {
     se.hat.tau = sqrt(sum(rowsum(gamma * scale.Y * resid, clusters)^2))
   }
 
   tau.plusminus = get.plusminus(max.bias, se.hat.tau, alpha)
-  gamma.fun.0 = rbind(out_train$gamma.fun.0, out_test$gamma.fun.0)
-  gamma.fun.1 = rbind(out_train$gamma.fun.1, out_test$gamma.fun.1)
+  gamma.fun.0 = do.call(rbind, lapply(outs, `[[`, "gamma.fun.0"))
+  gamma.fun.1 = do.call(rbind, lapply(outs, `[[`, "gamma.fun.1"))
   gamma.fun.0[[1]] = (gamma.fun.0[[1]] - threshold)*max.window+threshold
   gamma.fun.1[[1]] = (gamma.fun.1[[1]] - threshold)*max.window+threshold
 

@@ -24,7 +24,7 @@ test_that("plrd retains its numerical regression example", {
   Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
   out = plrd(Y, X, threshold)
   expect_equal(out$tau.hat, 6.06773606109, tolerance = 1e-7)
-  expect_equal(out$sampling.se, 0.06332783427)
+  expect_equal(out$sampling.se, 0.06306751324)
 })
 
 test_that("plrd works as expected under translation and scaling", {

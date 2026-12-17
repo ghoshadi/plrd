@@ -1,6 +1,6 @@
 library(rdrobust) # version 4.1.3
 library(RDHonest) # version 1.0.3
-library(plrd) # version 0.0.3
+library(plrd) # version 0.1.0
 library(parallel)
 
 file.arg <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
@@ -12,7 +12,7 @@ source(file.path(dirname(here), "replication_validation.R"))
 n <- 500
 chunk <- 1000
 cores <- as.integer(Sys.getenv("SLURM_CPUS_PER_TASK", parallel::detectCores()))
-methods.main <- c("conventional", "bias_corrected", "rdrobust", "RDHonest", "plrd")
+methods.main <- c("conventional", "rdrobust", "RDHonest", "plrd")
 methods.ablation <- c("alt_a", "alt_b", "alt_c", "alt_d", "plrd")
 methods <- union(methods.main, methods.ablation)
 
@@ -35,7 +35,6 @@ one_rep <- function(i, k) {
   }
   res <- list(
     conventional = ci(rd1, 1),
-    bias_corrected = ci(rd1, 2),
     rdrobust = ci(rd1, 3),
     RDHonest = fit(function() {
       h <- RDHonest(y ~ x, data = d)$coefficients
