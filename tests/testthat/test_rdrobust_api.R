@@ -1,4 +1,4 @@
-# Characterization of the exported rdrobust() API used by R/rdrobust.R.
+# Characterization of the exported rdrobust() API used by R/rdrobust_d_bw.R.
 # References below were recorded from unmodified CRAN rdrobust 4.1.3, not from
 # PLRD's window formula or private rdrobust helpers. Keep these as fixed numbers:
 # an upstream change to NN/CR1 variances, derivative scaling, or bias conventions

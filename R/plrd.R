@@ -7,13 +7,16 @@
 #' @param X The running variable.
 #' @param threshold Sharp Regression Discontinuity threshold "c" at which CATE is to be estimated.
 #' @param max.window Maximum distance from the cutoff used for calibration and estimation.
-#' Default (NULL) is rdrobust's default (mserd) first-stage bandwidth for p = 1.
+#' Default (NULL) is rdrobust's default (mserd) first-stage bandwidth for p = 1. If the cubic fit for
+#' the curvature bound fails on this default window, the whole range of X is used, with a warning.
 #' @param W The treatment indicator. Only sharp RD is supported for now, so supplied
 #' indicators must match `X >= threshold` or execution halts. Default is NULL.
 #' @param Lipschitz.constant A Lipschitz bound for the second derivative of mu_w(x) = E(Y(w) | X = x).
-#' If NULL, it is estimated on the other fold of a two-fold split within the window as 6 times the absolute
-#' x^3 coefficient plus 1.96 HC3 standard errors: from separate cubics, taking the larger of the two sides,
-#' with different curvatures, and from y ~ w * (1 + xc) + I(xc^2) + I(xc^3) otherwise.
+#' If NULL, it is estimated for each fold of a two-fold split of the window from a cubic fit on the other
+#' fold, as the absolute fitted third derivative (6 times the x^3 coefficient) plus 1.96 times its HC3
+#' standard error (cluster-robust with clusters), and at least sd(Y)/(100 sd(X)^3). With different
+#' curvatures, separate cubics are fit on the two sides and the larger of the two bounds is used; otherwise
+#' the fit is y ~ w * (1 + xc) + I(xc^2) + I(xc^3).
 #' @param sigma.sq An estimate of the homoskedastic variance of Y conditional on X.
 #' @param alpha Coverage probability of confidence intervals.
 #' @param diff.curvatures Set true if user believes the curvatures are different before and after the threshold c.
@@ -46,7 +49,7 @@
 #' This is inference for many independent clusters; no few-cluster adjustment
 #' is made. At least two clusters must remain after max.window filtering, and
 #' each sampled fold must have at least three distinct X values on each side.
-#' Automatic curvature tests and cubic-pilot uncertainty use cluster-robust
+#' Automatic curvature tests and the standard error in the curvature bound use cluster-robust
 #' covariance estimates when clusters are supplied. If a test lacks
 #' independent cluster variation, supply diff.curvatures explicitly.
 #' sigma.sq is a working
@@ -145,8 +148,8 @@ plrd <- function (Y, X, threshold, W = NULL,
   num.clusters = max(cluster.id)
   if (!is.null(clusters) && num.clusters < 2L) stop("At least two clusters must remain in max.window.")
 
-  # five folds for the spline pre-test: of the window and, when the test runs on the full sample, separately of the
-  # clusters entirely outside it
+  # five folds for the spline pre-test: one split of the units (observations or clusters) in the window and, when
+  # the test runs on the full sample, a separate split of the units entirely outside it
   folds5 = withr::with_seed(seed = seed, sample(rep(1:5, length.out = num.clusters)))[cluster.id]
   full.ids = if (is.null(clusters.orig)) seq_along(Y.orig) else match(clusters.orig, unique(clusters.orig))
   folds.full = folds5[match(full.ids, full.ids[eff.indices])]
@@ -185,10 +188,9 @@ plrd <- function (Y, X, threshold, W = NULL,
       stop("Curvature selection unavailable; set diff.curvatures explicitly.", call. = FALSE)
   }
 
-  # separate cubics with different curvatures, shared x^2 and x^3 terms otherwise; its fit on the other fold gives
-  # the bound, the variance and, by prediction, the residuals for each fold
+  # cubic model for the bound: separate cubics with different curvatures, shared x^2 and x^3 terms otherwise;
+  # for each fold, the fit on the other fold gives the bound, the variance and, by prediction, this fold's residuals
   xs = as.vector(X.scaled) - threshold
-  model = if(diff.curvatures) 3 else 1
   # floor on the bound, from the full sample, in the units of the cubic fits
   eps = (stats::sd(Y.orig)/scale.Y)/(100*(stats::sd(X.orig)/max.window)^3)
   resid = numeric(n)
@@ -196,7 +198,7 @@ plrd <- function (Y, X, threshold, W = NULL,
   for (k in 1:K) {
     idx = fold.idx[[k]]; out = setdiff(seq_len(n), idx)
     oof = tryCatch(half_fit(Y.scaled[out], xs[out], diff.curvatures, eps, clusters[out]), error = function(e) e)
-    # if the cubic fit fails on the default window, refit on the whole range of X
+    # if the cubic fit fails on the default window, warn and rerun plrd with the whole range of X as the window
     if (inherits(oof, "error")) {
       if (user.window) stop(oof)
       warning("Cubic fit failed on the default window; using the whole range of X.", call. = FALSE)
@@ -284,7 +286,6 @@ plrd <- function (Y, X, threshold, W = NULL,
              diff.curvatures = diff.curvatures,
              pretest.pvalue = pretest.pvalue,
              spline.pvalue = spline.pvalue,
-             model = model,
              sigma.sq = sigma.sq
   )
   if (!is.null(clusters.orig)) {
@@ -371,8 +372,8 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
   realized.idx.1 = which(W.counts > 0) # bins with observations at or above the threshold
   num.realized.0 = length(realized.idx.0)
   num.realized.1 = length(realized.idx.1)
-  selector.0 = Matrix::Diagonal(num.bucket, 1)[realized.idx.0, ] # sparse NxN diag with 1 at realized.idx.0
-  selector.1 = Matrix::Diagonal(num.bucket, 1)[realized.idx.1, ] # sparse NxN diag with 1 at realized.idx.1
+  selector.0 = Matrix::Diagonal(num.bucket, 1)[realized.idx.0, ] # rows realized.idx.0 of the N x N identity
+  selector.1 = Matrix::Diagonal(num.bucket, 1)[realized.idx.1, ] # rows realized.idx.1 of the N x N identity
   centering.matrix = Matrix::sparseMatrix(dims = c(length(zeroed.idx), num.bucket),
                                           i = 1:length(zeroed.idx), j = zeroed.idx,
                                           x = rep(1, length(zeroed.idx))) # sparse 3xN with Id.3 in the zeroed place
@@ -401,7 +402,7 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
                             x = rep(c(1, -3, 3, -1), length(starts)),
                             dims = c(length(starts), num.bucket))
 
-  D3 = D3 %*% basis.mat # If f = basis.mat %*% coef, then D3 %*% coef gives the third derivatives
+  D3 = D3 %*% basis.mat # If f = basis.mat %*% coef, then D3 %*% coef gives the third differences of f
 
   # Third-derivative bound for each kept difference: left side, right side, or the larger across the threshold
   B.side = rep_len(Lipschitz.constant, 2)
@@ -474,7 +475,7 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
         matrix(bin.width^3*c(B.row, B.row), ncol = 1),
         matrix(0, 2 * nrow(D3), num.lambda - 1),
         rbind(D3, -D3)
-  ) # constraints for third derivative: h^3 B (lambda.1/B) + D3 * f ≥ 0 and h^3 B (lambda.1/B) - D3 * f ≥ 0
+  ) # constraints for third derivative: h^3 B (lambda.1/B) + D3 * f >= 0 and h^3 B (lambda.1/B) - D3 * f >= 0
   )
 
   meq = num.realized.0 + num.realized.1 + length(zeroed.idx)
@@ -483,7 +484,7 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
   gamma.1 = rep(0, num.bucket)
 
   if(verbose){
-    print(paste0("Running quadprog with problem of size: ", dim(Amat)[1], " x ", dim(Amat)[2], "..."))
+    message("Running quadprog with problem of size: ", dim(Amat)[1], " x ", dim(Amat)[2], "...")
   }
   # Solve quadratic programming problem
   constraint.norm = sqrt(Matrix::rowSums(Amat^2))
@@ -491,14 +492,14 @@ plrd.optim <- function (Y = NULL, X = NULL, threshold = NULL, W = NULL,
   bvec = bvec/constraint.norm
   s = 1/max(Matrix::diag(Dmat))
   soln = solve_qp_guarded(Dmat * s,
-                          -dvec, Matrix::t(Amat), bvec, meq = meq)
+                          -dvec, Matrix::t(Amat), bvec, meq = meq, timeout = 60 * max(1, (num.params/500)^3))
   soln$solution = soln$solution * s
 
   gamma.0[realized.idx.0] = -soln$solution[1:num.realized.0]/sigma.sq/2
   gamma.1[realized.idx.1] = -soln$solution[num.realized.0 + 1:num.realized.1]/sigma.sq/2
   t.hat = soln$solution[num.realized.0 + num.realized.1 + 1]/(2 * max(B.side)) # the solution is lambda.1/B, hence solution/2B gives t.hat
 
-  # Final gamma using on gamma.0 and gamma.1
+  # Final gamma from gamma.0 and gamma.1
   gamma = rep(0, length(W))
   gamma[W == 0] = as.numeric(Matrix::t(bucket.map[, which(W == 0)]) %*% gamma.0)
   gamma[W == 1] = as.numeric(Matrix::t(bucket.map[, which(W == 1)]) %*% gamma.1)

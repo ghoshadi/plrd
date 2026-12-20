@@ -4,19 +4,12 @@
 \alias{print.plrd}
 \title{Print a plrd object}
 \usage{
-\method{print}{plrd}(
-  x,
-  digits = max(3, getOption("digits") - 3),
-  percentage.cumulative.weights = 0.99,
-  ...
-)
+\method{print}{plrd}(x, digits = max(3, getOption("digits") - 3), ...)
 }
 \arguments{
 \item{x}{plrd object}
 
 \item{digits}{number of digits to print}
-
-\item{percentage.cumulative.weights}{The percentage of the cumulative absolute weights to determine effective sample size}
 
 \item{...}{Additional arguments passed to print methods.}
 }

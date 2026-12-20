@@ -80,7 +80,7 @@ test_that("Treatment effect flips if discrete running variable is reversed", {
   Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
 
   expect_warning(out <- plrd(Y, X, threshold), "Mass points detected", fixed = TRUE)
-  # Take care of units exactly at threshold, should be not treated when reversed
+  # Units exactly at the threshold are treated; shift them so they are untreated after the reflection
   X.rev = X
   X.rev[X.rev == threshold] = .Machine$double.eps
   X.rev = -X.rev
@@ -119,7 +119,7 @@ test_that("scaling invariance with discrete running variable and nonzero thresho
   W = as.numeric(X >= threshold)
   Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
   expect_warning(out <- plrd(Y, X, threshold), "Mass points detected", fixed = TRUE)
-  # Take care of units exactly at threshold, should be not treated when reversed
+  # Units exactly at the threshold are treated; shift them so they are untreated after the reflection
   X.rev = X
   X.rev[X.rev == threshold] = threshold + 1e-6
   X.rev = -X.rev
@@ -255,7 +255,7 @@ test_that("a user-supplied Lipschitz constant and noise variance follow the unit
   fit <- plrd(Y, X, threshold, Lipschitz.constant = 2, sigma.sq = 0.25)
   expect_equal(fit$Lipschitz.constant, 2)
   fit.Y <- plrd(10 * Y, X, threshold, Lipschitz.constant = 2 * 10, sigma.sq = 0.25 * 10^2)
-  # The public pilot is checked more tightly in test-mserd-window.R; small
+  # The public pilot is checked more tightly in test_mserd_window.R; small
   # numerical changes to its width can be amplified by the weight optimizer.
   expect_equal(fit.Y$gamma, fit$gamma, tolerance = 1e-7)
   expect_equal(fit.Y$tau.hat, 10 * fit$tau.hat, tolerance = 1e-6)

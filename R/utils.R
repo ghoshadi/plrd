@@ -1,4 +1,4 @@
-# OLS cluster sandwich, shared by the curvature tests and cubic pilots.
+# OLS cluster sandwich (CR0), used by the curvature pre-tests and the cubic fits for the curvature bound.
 cluster_vcov <- function(X, r, clusters, bread = chol2inv(qr.R(qr(X)))) {
   if(length(unique(clusters)) < 2L)
     stop("Clustered calibration requires at least two clusters in each regression; ",
@@ -67,8 +67,9 @@ get.Lipschitz.constant <- function(y, x, threshold,
 }
 
 # Fits a separate cubic on each side if diff.curvatures, otherwise a cubic with one x^2 and one x^3 term and a
-# separate intercept and slope per side. Returns the third-derivative bound per side (|fitted third derivative| + z HC3
-# se, at least eps), residuals, leverages, residual variance and the fit.
+# separate intercept and slope per side. Returns the third-derivative bound per side (|fitted third derivative| + z
+# times its HC3 standard error, cluster-robust with clusters, at least eps), residuals, leverages, residual variance
+# and the fit.
 half_fit <- function(y, xc, diff.curvatures, eps, clusters = NULL, alpha.B = 0.05){
   w = as.numeric(xc >= 0)
   z = stats::qnorm(1 - alpha.B/2)
@@ -107,17 +108,20 @@ coef.plrd = function(object, ...) {
 #' Print a plrd object
 #' @param x plrd object
 #' @param digits number of digits to print
-#' @param percentage.cumulative.weights The percentage of the cumulative absolute weights to determine effective sample size
 #' @param ... Additional arguments passed to print methods.
 #' @return The plrd object, invisibly.
 #' @export
-print.plrd = function(x, digits = max(3, getOption("digits") - 3), percentage.cumulative.weights = 0.99, ...) {
+print.plrd = function(x, digits = max(3, getOption("digits") - 3), ...) {
   cat(paste0("Partially linear regression discontinuity inference: \n"))
   cat(paste0("Threshold: ", signif(x$threshold, digits), "\n"))
   cat(paste0("Lipschitz constant: ", signif(x$Lipschitz.constant, digits), "\n"))
   cat(paste0("Max bias: ", signif(x$max.bias, digits), "\n"))
   cat(paste0("Sampling SE: ", signif(x$sampling.se, digits), "\n"))
-  cat(paste0("Effective sample size: ", signif(length(x$gamma[abs(x$gamma)<=stats::quantile(abs(x$gamma),percentage.cumulative.weights)]), digits), "\n"))
+  left = x$X < x$threshold
+  in.window = x$X - x$threshold >= -x$window[1] & x$X - x$threshold <= x$window[2]
+  cat(paste0("Sample size: ", length(x$X), " (left: ", sum(left), ", right: ", sum(!left), ")\n"))
+  cat(paste0("Effective sample size: ", sum(in.window), " (left: ", sum(in.window & left), ", right: ",
+             sum(in.window & !left), ")\n"))
   cat(paste0("Confidence level: ", x$alpha * 100, "%", "\n"))
   cat("\n")
   print(summary(x), digits = digits, ...)
@@ -672,7 +676,7 @@ IK_bandwidth <- function(Y, X, threshold,
   )
 }
 
-# HC3 F-test of the treated-side x^2 term in y ~ w * (1 + xc + xc^2) + xc^3.
+# HC3 F-test (cluster-robust with clusters) of the treated-side x^2 term in y ~ w * (1 + xc + xc^2) + xc^3.
 cubic_pretest <- function(y, xc, signif.curvature, clusters = NULL){
   W = as.numeric(xc >= 0)
   xc = xc/max(abs(xc))
@@ -695,6 +699,87 @@ cubic_pretest <- function(y, xc, signif.curvature, clusters = NULL){
   list(diff.curvatures = isTRUE(pvalue <= signif.curvature), p.value = pvalue)
 }
 
+# HC3 F-test (cluster-robust with clusters) of the treated-side x^2 term in y ~ ns(xc) + w + w * xc + w * xc^2,
+# with the spline degrees of freedom (4 to 7) chosen by five-fold cross-validation.
+pretest_for_diff_curv_spline <- function(y, xc, signif.curvature, seed, clusters = NULL, folds = NULL){
+  fit_curvature_spline <- function(y, xc, spline.df) {
+    boundary = range(xc)
+    knots = stats::quantile(xc, seq_len(spline.df - 1L)/spline.df, names = FALSE)
+    if(anyDuplicated(knots) || any(knots <= boundary[1] | knots >= boundary[2]))
+      return(NULL)
+    data = data.frame(y = y, xc = xc, w = as.numeric(xc >= 0))
+    fit = stats::lm(y ~ splines::ns(xc, knots = knots, Boundary.knots = boundary) +
+                     w + I(w * xc) + I(w * xc^2), data = data)
+    if(fit$rank < length(stats::coef(fit)) || stats::df.residual(fit) < 1L)
+      return(NULL)
+    fit
+  }
+
+  unavailable = paste("Automatic curvature selection needs enough support for five-fold spline fits;",
+                      "set diff.curvatures explicitly.")
+  scale = max(abs(xc))
+  if(!is.finite(scale) || scale == 0) stop(unavailable, call. = FALSE)
+  xc = xc/scale
+  groups = if(is.null(clusters)) seq_along(y) else match(clusters, unique(clusters))
+  n.groups = max(groups)
+  if(n.groups < 5L)
+    stop("Five-fold curvature selection needs at least five independent observations or clusters; ",
+         "set diff.curvatures explicitly.", call. = FALSE)
+  if(is.null(folds)) folds = withr::with_seed(seed, sample(rep(1:5, length.out = n.groups)))[groups]
+
+  spline.df = 4:7
+  cv.error = rep(Inf, length(spline.df))
+  full.fits = vector("list", length(spline.df))
+  for(j in seq_along(spline.df)) {
+    full.fits[j] = list(fit_curvature_spline(y, xc, spline.df[j]))
+    if(is.null(full.fits[[j]])) next
+    error = numeric(5)
+    for(fold in 1:5) {
+      test = folds == fold
+      fit = fit_curvature_spline(y[!test], xc[!test], spline.df[j])
+      if(is.null(fit)) {
+        error[] = Inf
+        break
+      }
+      newdata = data.frame(xc = xc[test], w = as.numeric(xc[test] >= 0))
+      prediction = stats::predict(fit, newdata)
+      if(any(!is.finite(prediction))) {
+        error[] = Inf
+        break
+      }
+      error[fold] = sum((y[test] - prediction)^2)
+    }
+    cv.error[j] = sum(error)/length(y)
+  }
+  if(all(!is.finite(cv.error))) stop(unavailable, call. = FALSE)
+  best = which.min(cv.error) # Ties favor the smaller spline.
+  fit = full.fits[[best]]
+
+  X = stats::model.matrix(fit)
+  residual = stats::residuals(fit)
+  bread = chol2inv(qr.R(fit$qr))
+  pivot = order(fit$qr$pivot)
+  bread = bread[pivot, pivot, drop = FALSE]
+  if(is.null(clusters)) {
+    leverage = stats::hatvalues(fit)
+    if(any(1 - leverage < 1e-8)) stop(unavailable, call. = FALSE)
+    V = bread %*% crossprod(X * (residual/(1 - leverage))) %*% bread
+    df2 = stats::df.residual(fit)
+  } else {
+    V = cluster_vcov(X, residual, clusters, bread)
+    df2 = n.groups - 1L
+  }
+  quadratic = match("I(w * xc^2)", names(stats::coef(fit)))
+  variance = V[quadratic, quadratic]
+  if(!is.finite(variance) || variance <= 0) stop(unavailable, call. = FALSE)
+  statistic = unname(stats::coef(fit)[quadratic]^2/variance)
+  p.value = stats::pf(statistic, 1, df2, lower.tail = FALSE)
+  diff.curvatures = p.value <= signif.curvature
+  list(diff.curvatures = diff.curvatures, p.value = p.value,
+       spline.df = spline.df[best], cv.error = stats::setNames(cv.error, spline.df),
+       statistic = statistic, df1 = 1L, df2 = df2)
+}
+
 # Evaluates f() in a forked process and returns its value, or NULL if it has not returned within timeout seconds
 # (the process is then killed). Without fork (Windows), evaluates f() directly.
 with_time_limit <- function(f, timeout) {
@@ -712,8 +797,8 @@ with_time_limit <- function(f, timeout) {
 }
 
 # quadprog::solve.QP has no iteration limit and can cycle on ill-conditioned problems. The problem is solved as is,
-# with a time limit; if it fails or no solution is returned, the same problem is solved in rescaled variables x = S y with
-# S = diag(Dmat)^(-1/2) and unit-norm constraints.
+# with a time limit; if it fails or no solution is returned, the same problem is solved in rescaled variables
+# x = S y with S = diag(Dmat)^(-1/2) and unit-norm constraints.
 solve_qp_guarded <- function(Dmat, dvec, Amat, bvec, meq, timeout = 60) {
   soln = tryCatch(with_time_limit(function() quadprog::solve.QP(Dmat, dvec, Amat, bvec, meq = meq), timeout),
                   error = function(e) NULL)

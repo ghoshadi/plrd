@@ -37,12 +37,15 @@ plrd(
 indicators must match \code{X >= threshold} or execution halts. Default is NULL.}
 
 \item{max.window}{Maximum distance from the cutoff used for calibration and estimation.
-Default (NULL) is rdrobust's default (mserd) first-stage bandwidth for p = 1.}
+Default (NULL) is rdrobust's default (mserd) first-stage bandwidth for p = 1. If the cubic fit for
+the curvature bound fails on this default window, the whole range of X is used, with a warning.}
 
 \item{Lipschitz.constant}{A Lipschitz bound for the second derivative of mu_w(x) = E(Y(w) | X = x).
-If NULL, it is estimated on the other fold of a two-fold split within the window as 6 times the absolute
-x^3 coefficient plus 1.96 HC3 standard errors: from separate cubics, taking the larger of the two sides,
-with different curvatures, and from y ~ w * (1 + xc) + I(xc^2) + I(xc^3) otherwise.}
+If NULL, it is estimated for each fold of a two-fold split of the window from a cubic fit on the other
+fold, as the absolute fitted third derivative (6 times the x^3 coefficient) plus 1.96 times its HC3
+standard error (cluster-robust with clusters), and at least sd(Y)/(100 sd(X)^3). With different
+curvatures, separate cubics are fit on the two sides and the larger of the two bounds is used; otherwise
+the fit is y ~ w * (1 + xc) + I(xc^2) + I(xc^3).}
 
 \item{sigma.sq}{An estimate of the homoskedastic variance of Y conditional on X.}
 
@@ -96,7 +99,7 @@ the cluster sandwich based on signed out-of-fold residual scores
 This is inference for many independent clusters; no few-cluster adjustment
 is made. At least two clusters must remain after max.window filtering, and
 each sampled fold must have at least three distinct X values on each side.
-Automatic curvature tests and cubic-pilot uncertainty use cluster-robust
+Automatic curvature tests and the standard error in the curvature bound use cluster-robust
 covariance estimates when clusters are supplied. If a test lacks
 independent cluster variation, supply diff.curvatures explicitly.
 sigma.sq is a working
