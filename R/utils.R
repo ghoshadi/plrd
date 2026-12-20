@@ -712,10 +712,11 @@ with_time_limit <- function(f, timeout) {
 }
 
 # quadprog::solve.QP has no iteration limit and can cycle on ill-conditioned problems. The problem is solved as is,
-# with a time limit; if no solution is returned, the same problem is solved in rescaled variables x = S y with
+# with a time limit; if it fails or no solution is returned, the same problem is solved in rescaled variables x = S y with
 # S = diag(Dmat)^(-1/2) and unit-norm constraints.
 solve_qp_guarded <- function(Dmat, dvec, Amat, bvec, meq, timeout = 60) {
-  soln = with_time_limit(function() quadprog::solve.QP(Dmat, dvec, Amat, bvec, meq = meq), timeout)
+  soln = tryCatch(with_time_limit(function() quadprog::solve.QP(Dmat, dvec, Amat, bvec, meq = meq), timeout),
+                  error = function(e) NULL)
   if (!is.null(soln)) return(soln)
   S = 1/sqrt(Matrix::diag(Dmat))
   A = Matrix::Diagonal(x = S) %*% Amat
@@ -725,7 +726,7 @@ solve_qp_guarded <- function(Dmat, dvec, Amat, bvec, meq, timeout = 60) {
   soln = with_time_limit(function() quadprog::solve.QP(D, S * dvec, A, bvec/norm, meq = meq), timeout)
   if (is.null(soln))
     stop("The quadratic program did not converge within ", timeout, " seconds; try another seed.", call. = FALSE)
-  warning("quadprog::solve.QP did not return within ", timeout, " seconds; solved the problem in rescaled variables.",
+  warning("quadprog::solve.QP failed or did not return within ", timeout, " seconds; solved the problem in rescaled variables.",
           call. = FALSE)
   soln$solution = S * soln$solution
   soln
