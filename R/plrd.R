@@ -195,7 +195,14 @@ plrd <- function (Y, X, threshold, W = NULL,
   B.fold = sigma.sq.fold = vector("list", K)
   for (k in 1:K) {
     idx = fold.idx[[k]]; out = setdiff(seq_len(n), idx)
-    oof = half_fit(Y.scaled[out], xs[out], diff.curvatures, eps, clusters[out])
+    oof = tryCatch(half_fit(Y.scaled[out], xs[out], diff.curvatures, eps, clusters[out]), error = function(e) e)
+    # if the cubic fit fails on the default window, refit on the whole range of X
+    if (inherits(oof, "error")) {
+      if (user.window) stop(oof)
+      warning("Cubic fit failed on the default window; using the whole range of X.", call. = FALSE)
+      cl = match.call(); cl$max.window = max(abs(X.orig - threshold))
+      return(eval(cl, parent.frame()))
+    }
     resid[idx] = Y.scaled[idx] - stats::predict(oof$fit, newdata = data.frame(xc = xs[idx], w = as.numeric(xs[idx] >= 0)))
     B.side = if(is.null(Lipschitz.constant)) oof$B.side else rep(Lipschitz.constant * (max.window^3) / scale.Y, 2)
     # the larger of the two sides' bounds
