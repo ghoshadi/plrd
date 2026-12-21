@@ -100,6 +100,14 @@ half_fit <- function(y, xc, diff.curvatures, eps, clusters = NULL, alpha.B = 0.0
 #' @param object plrd object
 #' @param ... Additional arguments (currently ignored).
 #' @return A named vector with the plrd estimate.
+#' @examples
+#' set.seed(42)
+#' n = 1000; threshold = 0
+#' X = runif(n, -1, 1)
+#' W = as.numeric(X >= threshold)
+#' Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
+#' out = plrd(Y, X, threshold)
+#' coef(out)
 #' @export
 coef.plrd = function(object, ...) {
   c(estimate = object$tau.hat)
@@ -110,6 +118,14 @@ coef.plrd = function(object, ...) {
 #' @param digits number of digits to print
 #' @param ... Additional arguments passed to print methods.
 #' @return The plrd object, invisibly.
+#' @examples
+#' set.seed(42)
+#' n = 1000; threshold = 0
+#' X = runif(n, -1, 1)
+#' W = as.numeric(X >= threshold)
+#' Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
+#' out = plrd(Y, X, threshold)
+#' print(out)
 #' @export
 print.plrd = function(x, digits = max(3, getOption("digits") - 3), ...) {
   cat(paste0("Partially linear regression discontinuity inference: \n"))
@@ -132,6 +148,14 @@ print.plrd = function(x, digits = max(3, getOption("digits") - 3), ...) {
 #' @param object plrd object
 #' @param ... Additional arguments (currently ignored).
 #' @return A data frame with the estimate, the confidence interval and the p-value.
+#' @examples
+#' set.seed(42)
+#' n = 1000; threshold = 0
+#' X = runif(n, -1, 1)
+#' W = as.numeric(X >= threshold)
+#' Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
+#' out = plrd(Y, X, threshold)
+#' summary(out)
 #' @export
 summary.plrd = function(object, ...) {
   out = data.frame(
@@ -419,6 +443,15 @@ draw_tau_brace <- function(threshold, fit, tau.hat,
 #' including the upper and lower bounds of the window containing the specified
 #' percentage of cumulative absolute weights. The main plot coordinates are empty
 #' for \code{type = "weights"}, which does not fit the outcome spline.
+#' @examples
+#' set.seed(42)
+#' n = 1000; threshold = 0
+#' X = runif(n, -1, 1)
+#' W = as.numeric(X >= threshold)
+#' Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
+#' out = plrd(Y, X, threshold)
+#' plot(out)
+#' plot(out, type = "weights")
 #' @export
 plot.plrd = function(x,
                      type = "default",

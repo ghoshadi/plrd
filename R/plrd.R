@@ -65,7 +65,6 @@
 #' Discontinuity Designs with Clustered Data. arXiv preprint arXiv:2603.18870.
 #'
 #' @examples
-#' \donttest{
 #' # Simple example of regression discontinuity design
 #' set.seed(42)
 #' n = 1000; threshold = 0
@@ -75,7 +74,6 @@
 #' out = plrd(Y, X, threshold)
 #' print(out)
 #' plot(out)
-#' }
 #'
 #' @export
 plrd <- function (Y, X, threshold, W = NULL,

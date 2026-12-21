@@ -2,12 +2,19 @@ Package: plrd
 Title: Partially Linear Regression Discontinuity Inference
 Version: 0.1.0
 Authors@R: c(
-    person("Aditya", "Ghosh", role = c("aut", "cre"), email = "ghoshadi26@gmail.com"),
+    person("Aditya", "Ghosh", role = c("aut", "cre", "cph"), email = "ghoshadi26@gmail.com"),
     person("Guido", "Imbens", role = "aut"),
     person("Erik", "Sverdrup", role = "aut"),
-    person("Stefan", "Wager", role = "aut")
+    person("Stefan", "Wager", role = "aut"),
+    person("Max", "Schuessler", role = "ctb")
     )
-Description: Estimation and inference for regression discontinuity designs as proposed by Ghosh, Imbens, and Wager (2025) <doi:10.48550/arXiv.2503.09907>.
+Description: Optimized estimation and bias-aware inference in regression
+    discontinuity designs, as proposed by Ghosh, Imbens, and Wager (2025)
+    <doi:10.48550/arXiv.2503.09907>.
+    The method uses convex optimization to find weights that minimize
+    worst-case mean squared error over a class of regression functions
+    defined by a partially linear model and a data-driven choice of
+    smoothness bounds.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)

@@ -17,3 +17,12 @@ A data frame with the estimate, the confidence interval and the p-value.
 \description{
 plrd summary
 }
+\examples{
+set.seed(42)
+n = 1000; threshold = 0
+X = runif(n, -1, 1)
+W = as.numeric(X >= threshold)
+Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
+out = plrd(Y, X, threshold)
+summary(out)
+}

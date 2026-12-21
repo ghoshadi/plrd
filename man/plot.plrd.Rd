@@ -65,3 +65,13 @@ The dashed line marks the threshold, and the dotted lines indicate the window
 containing a specified percentage of the cumulative absolute PLRD weight mass
 on each side of the threshold.
 }
+\examples{
+set.seed(42)
+n = 1000; threshold = 0
+X = runif(n, -1, 1)
+W = as.numeric(X >= threshold)
+Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
+out = plrd(Y, X, threshold)
+plot(out)
+plot(out, type = "weights")
+}

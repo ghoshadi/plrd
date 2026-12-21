@@ -107,7 +107,6 @@ marginal noise scale. Weight plots display bin-average weights;
 individual observation weights are available in gamma.
 }
 \examples{
-\donttest{
 # Simple example of regression discontinuity design
 set.seed(42)
 n = 1000; threshold = 0
@@ -117,7 +116,6 @@ Y = (1 + 2*W)*(1 + X^2) + 1 / (1 + exp(X)) + rnorm(n, sd = .5)
 out = plrd(Y, X, threshold)
 print(out)
 plot(out)
-}
 
 }
 \references{
